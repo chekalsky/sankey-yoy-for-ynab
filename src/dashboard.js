@@ -1,0 +1,774 @@
+export function mountDashboard(host, DATA) {
+  const lifecycle = new AbortController();
+  let observer;
+  const document = {
+    getElementById: (id) => host.querySelector("#" + id),
+    querySelectorAll: (selector) => host.querySelectorAll(selector),
+    createElement: (tag) => window.document.createElement(tag),
+    body: window.document.body,
+    addEventListener: (type, handler) =>
+      window.document.addEventListener(type, handler, {
+        signal: lifecycle.signal,
+      }),
+  };
+
+  ("use strict");
+
+  const years = DATA.years,
+    records = DATA.records.map((r, i) => ({ ...r, id: i }));
+  const groupNames = [...new Set(records.map((r) => r.group))];
+  const palette = [
+    "#007f86",
+    "#b46b00",
+    "#c3475c",
+    "#6b56c5",
+    "#397b42",
+    "#1e73be",
+    "#a44f86",
+    "#77851c",
+    "#007cb4",
+    "#be6022",
+    "#52677e",
+    "#8e6643",
+    "#7c6f95",
+  ];
+  const colors = Object.fromEntries(
+    groupNames.map((g, i) => [g, palette[i % palette.length]]),
+  );
+  const $ = (id) => document.getElementById(id),
+    esc = (s) =>
+      String(s).replace(
+        /[&<>"']/g,
+        (c) =>
+          ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;",
+          })[c],
+      );
+  const money = (v) =>
+    new Intl.NumberFormat("en-IE", {
+      style: "currency",
+      currency: DATA.currency,
+      maximumFractionDigits: DATA.digits,
+    }).format(v / 1000);
+  const compact = (v) =>
+    new Intl.NumberFormat("en-IE", {
+      style: "currency",
+      currency: DATA.currency,
+      notation: "compact",
+      maximumFractionDigits: 1,
+    }).format(v / 1000);
+  const clean = (s) =>
+    (state.display === "percent"
+      ? s.replace(/\s*(?:\|\s*)?\p{Sc}\s*\d[\d.,]*(?:\s*[kKmM])?/gu, "")
+      : s
+    ).trim();
+  const chevron =
+    '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>';
+  const sortIcon =
+    '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m5 6 3-3 3 3m-6 4 3 3 3-3"/></svg>';
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+  let state = {
+    level: "groups",
+    display: "amounts",
+    selected: new Set(records.map((r) => r.id)),
+    sort: String(years.at(-1)),
+    desc: true,
+    shownYears: new Set(years),
+  };
+  const persist = () => {};
+  function visibleYears() {
+    return years.filter((y) => state.shownYears.has(y));
+  }
+  function comparisons() {
+    return visibleYears()
+      .slice(1)
+      .map((year, j) => {
+        const previous = visibleYears()[j];
+        return {
+          year,
+          previous,
+          i: years.indexOf(year),
+          p: years.indexOf(previous),
+          label: `${year} vs ${previous}${year - previous > 1 ? " (" + (year - previous) + " years)" : ""}`,
+        };
+      });
+  }
+  function displayItems() {
+    const indices = visibleYears().map((y) => years.indexOf(y));
+    return model().filter((r) => indices.some((i) => r.present[i]));
+  }
+  function bounds() {
+    return [0, 11];
+  }
+  function baselineIndex() {
+    return years.indexOf(
+      visibleYears().find((year) => !DATA.partialYears.includes(year)),
+    );
+  }
+  function indexedValue(item, i) {
+    const base = baselineIndex();
+    return base >= 0 &&
+      item.present[i] &&
+      item.present[base] &&
+      item.values[base] > 0
+      ? (item.values[i] / item.values[base]) * 100
+      : null;
+  }
+  function totalText(item, i, small = false) {
+    if (!item.present[i]) return "—";
+    if (state.display === "percent") {
+      const value = indexedValue(item, i);
+      return value === null ? "—" : value.toFixed(1) + "%";
+    }
+    return small ? compact(item.values[i]) : money(item.values[i]);
+  }
+  function categoryText(item, i, totals, small = false) {
+    if (!item.present[i]) return "—";
+    if (state.display === "percent")
+      return totals[i] > 0
+        ? ((item.values[i] / totals[i]) * 100).toFixed(1) + "%"
+        : "—";
+    return small ? compact(item.values[i]) : money(item.values[i]);
+  }
+  function model() {
+    const [a, b] = bounds(),
+      map = new Map();
+    for (const r of records) {
+      if (!state.selected.has(r.id)) continue;
+      const key = state.level === "groups" ? r.group : r.id;
+      let item = map.get(key);
+      if (!item) {
+        item = {
+          key,
+          name: state.level === "groups" ? r.group : r.name,
+          group: r.group,
+          values: years.map(() => 0),
+          present: years.map(() => false),
+        };
+        map.set(key, item);
+      }
+      years.forEach((y, i) => {
+        if (r.values[y]) {
+          item.present[i] = true;
+          item.values[i] += r.values[y]
+            .slice(a, b + 1)
+            .reduce((s, v) => s + v, 0);
+        }
+      });
+    }
+    return [...map.values()];
+  }
+  function delta(cur, prev, present = true, previousPresent = true) {
+    if (!present) return { text: "—", cls: "", difference: null };
+    const diff = cur - prev;
+    if (!previousPresent || prev === 0)
+      return {
+        text: cur > 0 ? "New" : cur === 0 ? "—" : "n/a",
+        cls: cur > 0 ? "rise" : cur < 0 ? "fall" : "",
+        difference: diff,
+      };
+    if (prev < 0)
+      return {
+        text: "n/a",
+        cls: diff > 0 ? "rise" : diff < 0 ? "fall" : "",
+        difference: diff,
+      };
+    const rate = (diff / prev) * 100;
+    return {
+      text: (rate > 0 ? "+" : "") + rate.toFixed(1) + "%",
+      cls: diff > 0 ? "rise" : diff < 0 ? "fall" : "",
+      difference: diff,
+    };
+  }
+
+  function buildFilters() {
+    const query = $("search").value.toLocaleLowerCase();
+    $("filters").innerHTML = groupNames
+      .map((g) => {
+        const children = records.filter((r) => r.group === g),
+          matches = children.filter((r) =>
+            (g + " " + r.name).toLocaleLowerCase().includes(query),
+          );
+        if (!matches.length) return "";
+        const count = children.filter((r) => state.selected.has(r.id)).length;
+        const gi = groupNames.indexOf(g);
+        return `<div class="filter-group"><div class="group-heading"><label><input type="checkbox" data-group="${gi}" ${count === children.length ? "checked" : ""}><span class="swatch" style="background:${colors[g]}"></span><span>${esc(clean(g))}</span><span class="group-count" data-count="${gi}">${count}/${children.length}</span></label><button class="expand" aria-label="Show or hide categories in ${esc(clean(g))}" aria-expanded="${query ? "true" : "false"}" data-expand="${gi}">${chevron}</button></div><div class="children" id="children-${gi}" ${query ? "" : "hidden"}>${matches.map((r) => `<label class="child"><input type="checkbox" data-category="${r.id}" ${state.selected.has(r.id) ? "checked" : ""}><span>${esc(clean(r.name))}</span></label>`).join("")}</div></div>`;
+      })
+      .join("");
+    syncFilters();
+  }
+  function syncFilters() {
+    document.querySelectorAll("[data-category]").forEach((e) => {
+      e.checked = state.selected.has(+e.dataset.category);
+      if (e.nextElementSibling)
+        e.nextElementSibling.textContent = clean(
+          records[+e.dataset.category].name,
+        );
+    });
+    document.querySelectorAll("[data-group]").forEach((e) => {
+      const rs = records.filter(
+          (r) => r.group === groupNames[+e.dataset.group],
+        ),
+        n = rs.filter((r) => state.selected.has(r.id)).length;
+      e.checked = n === rs.length;
+      e.indeterminate = n > 0 && n < rs.length;
+      e.setAttribute(
+        "aria-label",
+        `${clean(groupNames[+e.dataset.group])}: ${n} of ${rs.length} categories selected`,
+      );
+    });
+    document.querySelectorAll("[data-count]").forEach((e) => {
+      const rs = records.filter(
+        (r) => r.group === groupNames[+e.dataset.count],
+      );
+      e.textContent =
+        rs.filter((r) => state.selected.has(r.id)).length + "/" + rs.length;
+    });
+    $("selection-count").textContent =
+      state.selected.size + "/" + records.length;
+  }
+  function controls() {
+    for (const display of ["amounts", "percent"]) {
+      $(display).classList.toggle("active", state.display === display);
+      $(display).setAttribute("aria-pressed", state.display === display);
+    }
+    for (const level of ["groups", "categories"]) {
+      $(level).classList.toggle("active", state.level === level);
+      $(level).setAttribute("aria-pressed", state.level === level);
+    }
+    document
+      .querySelectorAll("[data-year]")
+      .forEach((e) => (e.checked = state.shownYears.has(+e.dataset.year)));
+  }
+  function render() {
+    controls();
+    syncFilters();
+    const shown = visibleYears(),
+      items = displayItems(),
+      totals = years.map((_, i) => items.reduce((s, r) => s + r.values[i], 0));
+    if (
+      state.sort !== "name" &&
+      !shown.includes(+state.sort) &&
+      !comparisons().some((c) => state.sort === "d" + c.year)
+    ) {
+      state.sort = String(shown.at(-1) || "name");
+      state.desc = state.sort !== "name";
+    }
+    const [a, b] = bounds(),
+      periodLabel = months[a] + "–" + months[b];
+    $("cards").style.gridTemplateColumns =
+      `repeat(${Math.max(1, shown.length)}, minmax(0,1fr))`;
+    $("cards").innerHTML = shown
+      .map((year, j) => {
+        const i = years.indexOf(year),
+          p = years.indexOf(shown[j - 1]),
+          d = j ? delta(totals[i], totals[p]) : null;
+        return `<div class="panel year-card"><div class="card-year"><span>${year}</span><span class="${DATA.partialYears.includes(year) ? "partial" : ""}" ${DATA.partialYears.includes(year) ? 'title="Current year. Partial data is used."' : ""}>${DATA.partialYears.includes(year) ? "Partial year" : periodLabel}</span></div><div class="amount">${totalText({ values: totals, present: years.map(() => true) }, i)}</div><div class="delta">${j ? `<div class="delta-main"><span class="${d.cls}">${d.text}</span><span>vs ${shown[j - 1]}${year - shown[j - 1] > 1 ? " (" + (year - shown[j - 1]) + " years)" : ""}</span></div>` : ""}</div></div>`;
+      })
+      .join("");
+    $("notice").hidden = !shown.length;
+    $("notice").textContent = shown.some((y) => DATA.partialYears.includes(y))
+      ? "The current year is partial. January–December is used without extrapolation."
+      : `Comparing ${periodLabel} in each selected year.`;
+    const base = baselineIndex();
+    $("baseline-note").hidden = state.display !== "percent";
+    $("baseline-note").textContent =
+      base >= 0
+        ? `Year totals: ${years[base]} = 100%`
+        : "Select a complete year to use as the 100% baseline.";
+    renderChart(items);
+    $("download").disabled = !shown.length;
+    $("export-png").disabled = !$("chart").querySelector("svg");
+    persist();
+  }
+
+  function renderChart(items) {
+    $("chart-panel").classList.remove("has-hover");
+    hideTooltip();
+    const shown = visibleYears(),
+      indices = shown.map((y) => years.indexOf(y));
+    const active = items
+      .filter((r) => indices.some((i) => r.values[i] > 0))
+      .sort((a, b) => {
+        const ga = groupNames.indexOf(a.group) - groupNames.indexOf(b.group);
+        return (
+          ga ||
+          Math.max(...indices.map((i) => b.values[i])) -
+            Math.max(...indices.map((i) => a.values[i]))
+        );
+      });
+    if (!shown.length || !active.length) {
+      $("chart-workspace").style.minWidth = "0";
+      $("chart").style.minWidth = "0";
+      $("chart").innerHTML =
+        `<div class="empty">${!shown.length ? "Select at least one year above to display spending." : "No positive spending to display. Select categories in the left panel."}</div>`;
+      return;
+    }
+    const W = $("chart-scroll").clientWidth || 1120,
+      column = W / shown.length,
+      dense = column < 170,
+      tight = column < 95,
+      textOffset = tight ? 9 : dense ? 13 : 21,
+      pad = tight ? 6 : dense ? 12 : 28,
+      H = Math.max(400, active.length * 50 + 46),
+      top = dense ? 38 : 20,
+      gap = 4,
+      labelSpacing = 34,
+      nodeWidth = tight ? 4 : 6,
+      xs = shown.map((_, i) => pad + i * column);
+    $("chart-workspace").style.minWidth = "0";
+    $("chart").style.minWidth = "0";
+    $("cards").classList.toggle("compact", dense);
+    $("chart").classList.toggle("chart-dense", dense);
+    $("chart").classList.toggle("chart-tight", tight);
+    const chartValues = active.map((r) =>
+        indices.map((i) => Math.max(0, r.values[i])),
+      ),
+      positiveTotals = indices.map((_, k) =>
+        chartValues.reduce((sum, values) => sum + values[k], 0),
+      ),
+      scale =
+        (H -
+          top -
+          32 -
+          labelSpacing * active.length -
+          gap * (active.length - 1)) /
+        Math.max(1, ...positiveTotals),
+      totals = years.map((_, i) =>
+        items.reduce((sum, r) => sum + r.values[i], 0),
+      );
+    const nodes = indices.map((i, k) => {
+      let y = top;
+      return active.map((r, j) => {
+        const h = chartValues[j][k] * scale;
+        const center = y + labelSpacing / 2 + h / 2,
+          n = { y: y + labelSpacing / 2, h, center, label: center };
+        y += labelSpacing + h + gap;
+        return n;
+      });
+    });
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Sankey comparison of selected ${state.level === "groups" ? "category groups" : "categories"} across ${shown.join(", ")}. ${state.display === "percent" ? "Category values are percentages of each year’s selected total." : "Amounts in euros."}">`;
+    if (dense)
+      shown.forEach((y, k) => {
+        svg += `<text class="year-heading" x="${xs[k]}" y="17">${y}</text>`;
+      });
+    for (let k = 0; k < shown.length - 1; k++)
+      active.forEach((r, j) => {
+        const a = nodes[k][j],
+          b = nodes[k + 1][j],
+          x1 = xs[k] + nodeWidth,
+          x2 = xs[k + 1],
+          bend = (x2 - x1) * 0.48;
+        if (!a.h && !b.h) return;
+        svg += `<path class="ribbon" data-item="${j}" fill="${colors[r.group]}" d="M${x1},${a.y} C${x1 + bend},${a.y} ${x2 - bend},${b.y} ${x2},${b.y} L${x2},${b.y + b.h} C${x2 - bend},${b.y + b.h} ${x1 + bend},${a.y + a.h} ${x1},${a.y + a.h}Z"/>`;
+      });
+    shown.forEach((year, k) =>
+      active.forEach((r, j) => {
+        const i = indices[k],
+          n = nodes[k][j],
+          x = xs[k],
+          name = clean(r.name),
+          limit = Math.max(
+            3,
+            Math.min(
+              30,
+              Math.floor((column - pad - textOffset - 8) / (tight ? 5 : 6.7)),
+            ),
+          ),
+          letters = [
+            ...new Intl.Segmenter("en", { granularity: "grapheme" }).segment(
+              name,
+            ),
+          ].map((s) => s.segment),
+          short =
+            letters.length > limit
+              ? letters.slice(0, limit - 1).join("") + "…"
+              : name,
+          amount = categoryText(r, i, totals),
+          labelAmount = categoryText(r, i, totals, tight);
+        svg += `<g class="node" tabindex="0" data-item="${j}" role="img" aria-label="${esc(clean(r.name))}, ${year}: ${esc(amount)}"><title>${esc(clean(r.name))} — ${year}: ${esc(amount)}</title>${n.h ? `<rect x="${x}" y="${n.y}" width="${nodeWidth}" height="${n.h}" rx="1" fill="${colors[r.group]}"/>` : ""}${Math.abs(n.label - n.center) > 8 ? `<path class="leader" d="M${x + nodeWidth},${n.center}L${x + textOffset - 4},${n.label}"/>` : ""}${k === 0 ? `<text class="category-name" x="${x + textOffset}" y="${n.label - 1}">${esc(short)}</text>` : ""}<text class="value" x="${x + textOffset}" y="${n.label + (k === 0 ? 13 : 4)}">${esc(labelAmount)}</text></g>`;
+      }),
+    );
+    svg += "</svg>";
+    $("chart").innerHTML = svg;
+    const highlight = (j, event) => {
+      const r = active[j];
+      $("chart-panel").classList.add("has-hover");
+      $("chart")
+        .querySelectorAll("[data-item]")
+        .forEach((e) =>
+          e.classList.toggle("highlight", e.dataset.item === String(j)),
+        );
+      $("tooltip").innerHTML =
+        `<strong>${esc(clean(r.name))}</strong>${state.level === "categories" ? `<small>${esc(clean(r.group))}</small>` : ""}<table><thead><tr><th>Year</th><th>${state.display === "percent" ? "% of year total" : "Net spending"}</th><th>Change</th></tr></thead><tbody>${shown
+          .map((y, k) => {
+            const i = indices[k],
+              p = indices[k - 1];
+            return `<tr><td>${y}</td><td>${categoryText(r, i, totals)}</td><td class="tooltip-change">${k ? delta(r.values[i], r.values[p], r.present[i], r.present[p]).text : "—"}</td></tr>`;
+          })
+          .join("")}</tbody></table>`;
+      $("tooltip").style.display = "block";
+      positionTooltip(event);
+    };
+    $("chart")
+      .querySelectorAll("[data-item]")
+      .forEach((e) => {
+        e.addEventListener("pointerenter", (ev) =>
+          highlight(+e.dataset.item, ev),
+        );
+        e.addEventListener("pointermove", positionTooltip);
+        e.addEventListener("pointerleave", hideHighlight);
+        e.addEventListener("focus", (ev) => highlight(+e.dataset.item, ev));
+        e.addEventListener("blur", hideHighlight);
+      });
+  }
+
+  function positionTooltip(ev) {
+    const box = ev.currentTarget?.getBoundingClientRect(),
+      t = $("tooltip"),
+      x = ev.clientX || box?.left || 20,
+      y = ev.clientY || box?.top || 20;
+    t.style.left =
+      Math.max(8, Math.min(x + 15, innerWidth - t.offsetWidth - 12)) + "px";
+    t.style.top =
+      Math.max(8, Math.min(y + 15, innerHeight - t.offsetHeight - 12)) + "px";
+  }
+  function hideTooltip() {
+    $("tooltip").style.display = "none";
+    $("tooltip").innerHTML = "";
+  }
+  function hideHighlight() {
+    $("chart-panel").classList.remove("has-hover");
+    hideTooltip();
+  }
+  function sorted(items) {
+    return [...items].sort((a, b) => {
+      let av, bv;
+      if (state.sort === "name") {
+        av = clean(a.name);
+        bv = clean(b.name);
+        return (state.desc ? -1 : 1) * av.localeCompare(bv);
+      } else if (state.sort.startsWith("d")) {
+        const c = comparisons().find((c) => state.sort === "d" + c.year);
+        if (!c) return 0;
+        av = a.values[c.i] - a.values[c.p];
+        bv = b.values[c.i] - b.values[c.p];
+      } else {
+        const i = years.indexOf(+state.sort);
+        av = a.values[i];
+        bv = b.values[i];
+      }
+      return (state.desc ? -1 : 1) * (av - bv) || a.name.localeCompare(b.name);
+    });
+  }
+
+  function pngSVG() {
+    const source = $("chart").querySelector("svg");
+    if (!source) return null;
+    const copy = source.cloneNode(true),
+      originals = [source, ...source.querySelectorAll("*")],
+      copies = [copy, ...copy.querySelectorAll("*")];
+    originals.forEach((element, i) => {
+      const style = getComputedStyle(element);
+      for (const property of [
+        "fill",
+        "stroke",
+        "stroke-width",
+        "stroke-linecap",
+        "stroke-linejoin",
+        "font-family",
+        "font-size",
+        "font-weight",
+        "letter-spacing",
+        "opacity",
+      ])
+        copies[i].style.setProperty(property, style.getPropertyValue(property));
+    });
+    copy.querySelectorAll(".ribbon").forEach((e) => (e.style.opacity = ".27"));
+    copy.querySelectorAll(".node").forEach((e) => (e.style.opacity = "1"));
+    const [, , width, height] = source
+        .getAttribute("viewBox")
+        .split(" ")
+        .map(Number),
+      shown = visibleYears(),
+      [a, b] = bounds(),
+      column = width / shown.length,
+      pad = column < 95 ? 6 : column < 170 ? 12 : 28;
+    const items = displayItems(),
+      totals = years.map((_, i) =>
+        items.reduce((sum, r) => sum + r.values[i], 0),
+      );
+    const headings = shown
+      .map(
+        (year, k) =>
+          `<text x="${32 + pad + k * column}" y="72" font-size="13">${year}${DATA.partialYears.includes(year) ? (column < 170 ? "*" : " · partial year") : ""}</text><text x="${32 + pad + k * column}" y="100" font-size="${column < 95 ? 11 : column < 170 ? 15 : 20}" font-weight="600">${esc(totalText({ values: totals, present: years.map(() => true) }, years.indexOf(year), column < 95))}</text>`,
+      )
+      .join("");
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width + 64}" height="${height + 152}" viewBox="0 0 ${width + 64} ${height + 152}" font-family="Arial, sans-serif" fill="#172b44"><rect width="100%" height="100%" fill="white"/><text x="32" y="28" font-size="12" fill="#586a80">${esc(months[a] + "–" + months[b])} · ${state.level === "groups" ? "Category groups" : "Categories"} · ${state.display === "percent" ? "% of year total" : DATA.currency}</text><text x="32" y="48" font-size="11" fill="#586a80">${esc([state.display === "percent" ? (baselineIndex() >= 0 ? "Year totals: " + years[baselineIndex()] + " = 100%" : "No complete baseline year") : "", shown.some((y) => DATA.partialYears.includes(y)) ? "*Current year: partial data" : ""].filter(Boolean).join(" · "))}</text>${headings}<g transform="translate(32 120)">${copy.innerHTML}</g></svg>`;
+  }
+  async function exportPNG() {
+    const svg = pngSVG();
+    if (!svg) return;
+    const button = $("export-png"),
+      status = $("export-status"),
+      shown = visibleYears(),
+      [a, b] = bounds(),
+      filename = `spending-${state.level}-${state.display}-${months[a]}-${months[b]}-${shown.join("-")}.png`;
+    button.disabled = true;
+    button.textContent = "Exporting…";
+    status.hidden = true;
+    const url = URL.createObjectURL(
+      new Blob([svg], { type: "image/svg+xml;charset=utf-8" }),
+    );
+    let pngUrl;
+    try {
+      const image = new Image();
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = () =>
+          reject(new Error("Could not render the chart image."));
+        image.src = url;
+      });
+      const scale = Math.min(
+          2,
+          16384 / Math.max(image.width, image.height),
+          Math.sqrt(16000000 / (image.width * image.height)),
+        ),
+        canvas = document.createElement("canvas");
+      canvas.width = Math.floor(image.width * scale);
+      canvas.height = Math.floor(image.height * scale);
+      const context = canvas.getContext("2d");
+      if (!context)
+        throw new Error("PNG export is unavailable in this browser.");
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve, reject) =>
+        canvas.toBlob(
+          (value) =>
+            value
+              ? resolve(value)
+              : reject(new Error("Could not create the PNG file.")),
+          "image/png",
+        ),
+      );
+      pngUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = pngUrl;
+      link.download = filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+    } catch (error) {
+      status.textContent = error.message;
+      status.hidden = false;
+    } finally {
+      URL.revokeObjectURL(url);
+      if (pngUrl) setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
+      button.textContent = "Export PNG";
+      button.disabled = !$("chart").querySelector("svg");
+    }
+  }
+  function exportCSV() {
+    const shown = visibleYears();
+    if (!shown.length) return;
+    const [a, b] = bounds(),
+      pairs = comparisons();
+    const percent = state.display === "percent",
+      items = displayItems(),
+      totals = years.map((_, i) =>
+        items.reduce((sum, r) => sum + r.values[i], 0),
+      );
+    const rows = [
+      [
+        "Group",
+        "Category",
+        "Period",
+        ...shown.map(
+          (y) => y + (percent ? " % of year total" : " " + DATA.currency),
+        ),
+        ...pairs.flatMap((c) =>
+          percent
+            ? [c.label + " %"]
+            : [c.label + " " + DATA.currency, c.label + " %"],
+        ),
+      ],
+      ...sorted(items).map((r) => [
+        clean(r.group),
+        clean(r.name),
+        months[a] + "–" + months[b],
+        ...shown.map((y) => {
+          const i = years.indexOf(y);
+          return percent
+            ? categoryText(r, i, totals)
+            : r.present[i]
+              ? (r.values[i] / 1000).toFixed(DATA.digits)
+              : "";
+        }),
+        ...pairs.flatMap((c) => {
+          const d = delta(
+            r.values[c.i],
+            r.values[c.p],
+            r.present[c.i],
+            r.present[c.p],
+          );
+          return percent
+            ? [d.text]
+            : [
+                d.difference === null
+                  ? ""
+                  : (d.difference / 1000).toFixed(DATA.digits),
+                d.text,
+              ];
+        }),
+      ]),
+    ];
+    const csv =
+        "\ufeff" +
+        rows
+          .map((r) =>
+            r.map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(","),
+          )
+          .join("\r\n"),
+      url = URL.createObjectURL(
+        new Blob([csv], { type: "text/csv;charset=utf-8" }),
+      ),
+      aTag = document.createElement("a");
+    aTag.href = url;
+    aTag.download =
+      "spending-" +
+      state.level +
+      "-" +
+      state.display +
+      "-" +
+      months[a] +
+      "-" +
+      months[b] +
+      "-" +
+      shown.join("-") +
+      ".csv";
+    aTag.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  $("filters").addEventListener("change", (ev) => {
+    const e = ev.target;
+    if (e.dataset.category !== undefined) {
+      const id = +e.dataset.category;
+      e.checked ? state.selected.add(id) : state.selected.delete(id);
+    }
+    if (e.dataset.group !== undefined)
+      records
+        .filter((r) => r.group === groupNames[+e.dataset.group])
+        .forEach((r) =>
+          e.checked ? state.selected.add(r.id) : state.selected.delete(r.id),
+        );
+    render();
+  });
+  $("filters").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-expand]");
+    if (!b) return;
+    const d = $("children-" + b.dataset.expand);
+    d.hidden = !d.hidden;
+    b.setAttribute("aria-expanded", !d.hidden);
+    b.innerHTML = chevron;
+  });
+  $("search").addEventListener("input", buildFilters);
+  for (const l of ["groups", "categories"])
+    $(l).onclick = () => {
+      state.level = l;
+      render();
+    };
+  $("all").onclick = () => {
+    state.selected = new Set(records.map((r) => r.id));
+    render();
+  };
+  $("none").onclick = () => {
+    state.selected.clear();
+    render();
+  };
+  $("exclude-savings").onclick = () => {
+    records
+      .filter((r) => /Savings/.test(r.group))
+      .forEach((r) => state.selected.delete(r.id));
+    render();
+  };
+  $("reset").onclick = () => {
+    state = {
+      level: "groups",
+      display: "amounts",
+      selected: new Set(records.map((r) => r.id)),
+      sort: String(years.at(-1)),
+      desc: true,
+      shownYears: new Set(years),
+    };
+    $("search").value = "";
+    buildFilters();
+    render();
+  };
+  $("download").onclick = exportCSV;
+  $("export-png").onclick = exportPNG;
+  for (const display of ["amounts", "percent"])
+    $(display).onclick = () => {
+      state.display = display;
+      render();
+    };
+  $("chart-scroll").addEventListener("scroll", hideHighlight);
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") hideHighlight();
+  });
+  $("year-options").innerHTML = years
+    .map(
+      (y) =>
+        `<label class="year-choice"><input type="checkbox" data-year="${y}" checked><span>${y}</span></label>`,
+    )
+    .join("");
+  $("year-options").addEventListener("change", (ev) => {
+    const e = ev.target;
+    if (e.dataset.year === undefined) return;
+    const y = +e.dataset.year;
+    e.checked ? state.shownYears.add(y) : state.shownYears.delete(y);
+    $("chart-scroll").scrollLeft = 0;
+    render();
+  });
+
+  $("mobile-filters").onclick = () => {
+    const open = host.classList.toggle("filters-open");
+    $("mobile-filters").setAttribute("aria-expanded", String(open));
+  };
+  if (typeof ResizeObserver !== "undefined") {
+    let lastWidth = Math.round($("chart-scroll").clientWidth);
+    observer = new ResizeObserver((entries) => {
+      const width = Math.round(entries[0].contentRect.width);
+      if (width !== lastWidth) {
+        lastWidth = width;
+        renderChart(displayItems());
+      }
+    });
+    observer.observe($("chart-scroll"));
+  }
+  buildFilters();
+  render();
+
+  return () => {
+    lifecycle.abort();
+    observer?.disconnect();
+    host.innerHTML = "";
+  };
+}

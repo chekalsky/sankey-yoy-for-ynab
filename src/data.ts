@@ -1,0 +1,107 @@
+export type Plan = {
+  id: string;
+  name: string;
+  first_month: string;
+  last_month: string;
+  currency_format?: { iso_code: string; decimal_digits: number };
+};
+export type Category = {
+  id: string;
+  name: string;
+  category_group_id: string;
+  category_group_name?: string;
+  hidden: boolean;
+  internal: boolean;
+  deleted: boolean;
+  activity: number;
+};
+export type Group = {
+  id: string;
+  name: string;
+  internal: boolean;
+  deleted: boolean;
+  categories: Category[];
+};
+export type Month = { month: string; categories: Category[] };
+export type ChartData = {
+  years: number[];
+  partialYears: number[];
+  currency: string;
+  digits: number;
+  records: { name: string; group: string; values: Record<string, number[]> }[];
+};
+export function eligibleYears(monthIds: string[], now = new Date()): number[] {
+  const current = now.getFullYear(),
+    december = now.getMonth() === 11;
+  const ids = new Set(monthIds);
+  return [...new Set(monthIds.map((id) => Number(id.slice(0, 4))))]
+    .filter((year) =>
+      year < current
+        ? Array.from(
+            { length: 12 },
+            (_, i) => `${year}-${String(i + 1).padStart(2, "0")}-01`,
+          ).every((id) => ids.has(id))
+        : year === current && december && ids.has(`${year}-01-01`),
+    )
+    .sort((a, b) => a - b);
+}
+export function chartData(
+  plan: Plan,
+  groups: Group[],
+  months: Month[],
+  years: number[],
+  now = new Date(),
+): ChartData {
+  const records = new Map<
+    string,
+    { name: string; group: string; values: Record<string, number[]> }
+  >();
+  const excluded = new Set(
+    groups
+      .filter(
+        (g) =>
+          g.internal ||
+          g.deleted ||
+          ["Credit Card Payments", "Internal Master Category"].includes(g.name),
+      )
+      .flatMap((g) => g.categories.map((c) => c.id)),
+  );
+  const known = new Map(
+    groups
+      .filter((g) => !g.internal && !g.deleted)
+      .flatMap((g) =>
+        g.categories.map(
+          (c) => [c.id, { ...c, category_group_name: g.name }] as const,
+        ),
+      ),
+  );
+  for (const month of months)
+    for (const category of month.categories) {
+      if (category.internal || category.deleted || excluded.has(category.id))
+        continue;
+      if (!Number.isSafeInteger(category.activity))
+        throw new Error("YNAB returned an invalid category amount.");
+      const year = month.month.slice(0, 4),
+        index = Number(month.month.slice(5, 7)) - 1;
+      if (!years.includes(Number(year))) continue;
+      const current = known.get(category.id) || category;
+      let record = records.get(category.id);
+      if (!record) {
+        record = {
+          name: current.name,
+          group: current.category_group_name || "Other categories",
+          values: {},
+        };
+        records.set(category.id, record);
+      }
+      record.values[year] ||= Array(12).fill(0);
+      record.values[year][index] = -category.activity;
+    }
+  return {
+    years,
+    partialYears: years.filter((y) => y === now.getFullYear()),
+    currency: plan.currency_format?.iso_code || "USD",
+    digits: plan.currency_format?.decimal_digits ?? 2,
+    records: [...records.values()],
+  };
+}
