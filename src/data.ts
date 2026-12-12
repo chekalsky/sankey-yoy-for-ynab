@@ -3,6 +3,7 @@ export type Plan = {
   name: string;
   first_month: string;
   last_month: string;
+  last_modified_on?: string;
   currency_format?: { iso_code: string; decimal_digits: number };
 };
 export type Category = {
@@ -28,7 +29,12 @@ export type ChartData = {
   partialYears: number[];
   currency: string;
   digits: number;
-  records: { name: string; group: string; values: Record<string, number[]> }[];
+  records: {
+    id: string;
+    name: string;
+    group: string;
+    values: Record<string, number[]>;
+  }[];
 };
 export function eligibleYears(monthIds: string[], now = new Date()): number[] {
   const current = now.getFullYear(),
@@ -54,7 +60,12 @@ export function chartData(
 ): ChartData {
   const records = new Map<
     string,
-    { name: string; group: string; values: Record<string, number[]> }
+    {
+      id: string;
+      name: string;
+      group: string;
+      values: Record<string, number[]>;
+    }
   >();
   const excluded = new Set(
     groups
@@ -88,6 +99,7 @@ export function chartData(
       let record = records.get(category.id);
       if (!record) {
         record = {
+          id: category.id,
           name: current.name,
           group: current.category_group_name || "Other categories",
           values: {},
@@ -97,11 +109,31 @@ export function chartData(
       record.values[year] ||= Array(12).fill(0);
       record.values[year][index] = -category.activity;
     }
+  // The category-list endpoint supplies the plan's group and category order.
+  // Month responses may arrive in a different order; use them only for values.
+  const orderedRecords: ChartData["records"] = [];
+  for (const id of known.keys()) {
+    const record = records.get(id);
+    if (record) orderedRecords.push(record);
+  }
+  // Keep history for categories no longer present in the current category list.
+  for (const [id, record] of records) {
+    if (!known.has(id)) orderedRecords.push(record);
+  }
+  const groupOrder = [
+    ...new Set([
+      ...groups.filter((g) => !g.internal && !g.deleted).map((g) => g.name),
+      ...orderedRecords.map((record) => record.group),
+    ]),
+  ];
+  orderedRecords.sort(
+    (a, b) => groupOrder.indexOf(a.group) - groupOrder.indexOf(b.group),
+  );
   return {
     years,
     partialYears: years.filter((y) => y === now.getFullYear()),
     currency: plan.currency_format?.iso_code || "USD",
     digits: plan.currency_format?.decimal_digits ?? 2,
-    records: [...records.values()],
+    records: orderedRecords,
   };
 }

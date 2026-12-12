@@ -6,22 +6,25 @@ import {
   clearSession,
   readToken,
   type Token,
+  acceptsPrivacy,
+  acceptPrivacy,
 } from "./auth";
-import { get, loadMonths, ApiError } from "./api";
-import {
-  eligibleYears,
-  chartData,
-  type Plan,
-  type Group,
-  type Month,
-  type ChartData,
-} from "./data";
+import { ApiError } from "./api";
+import { type Plan, type ChartData } from "./data";
+import { openTabCache } from "./session-cache";
+import { YnabSession } from "./ynab-session";
+import { TabCache } from "./session-cache";
+import { canSaveSession } from "./browser-storage";
+import { privateLabel } from "./privacy";
+import { type SavedView } from "./view";
+import { Recovery } from "./Recovery";
 import { mountDashboard } from "./dashboard.js";
 import markup from "./dashboard.html?raw";
 import "./dashboard.css";
 import "./styles.css";
 
 const callbackError = captureCallback();
+const privacyRoute = location.pathname.replace(/\/$/, "") === "/privacy";
 const SOURCE = "https://github.com/chekalsky/sankey-yoy-for-ynab";
 function Footer() {
   return (
@@ -65,30 +68,44 @@ function Privacy() {
       <h2>Local processing and retention</h2>
       <p>
         Your browser communicates directly with api.ynab.com. Financial
-        summaries stay in memory until you reload, switch plans, disconnect, or
-        close the page. A short-lived access token and pending OAuth state are
-        held in this tab’s sessionStorage. The token expires within two hours.
-        Financial summaries are never saved in localStorage, cookies, or a
-        database.
+        summaries and the plan list are cached in this tab’s sessionStorage,
+        alongside the short-lived access token and pending OAuth state.
+        Reloading reuses these summaries without requesting them again. Use
+        Refresh to check for changes in YNAB. A changed plan is reloaded so
+        historical edits and recategorization are included. Cached spending is
+        cleared when you switch plans, disconnect, or the authorization expires
+        within two hours. Closing the tab normally ends its session; browser
+        session restore can retain sessionStorage until it expires. Financial
+        summaries are never saved in localStorage, cookies, or a server
+        database. Your selected years, category IDs, view level, and amount or
+        percentage mode are remembered only in the same tab. Cache contents are
+        not encrypted by this app; they rely on your browser and device
+        protections. If storage is full or unavailable after connecting,
+        summaries stay in memory.
       </p>
       <p>
         Cloudflare Pages serves the static application and receives ordinary
         website requests, including network metadata such as an IP address.
-        Financial data and access tokens are not sent to the app host. We use no
-        analytics, advertising, tracking pixels, or remote error reporting. We
-        do not sell your data or pass YNAB data to third parties.
+        Financial data and access tokens are not sent to the app host.
+        Cloudflare currently adds browser network-error reporting headers;
+        connectivity reports can include request URLs and timings. The app
+        itself includes no analytics, advertising, tracking pixels, or remote
+        error reporting. We do not sell your data or pass YNAB data to third
+        parties.
       </p>
       <h2>Downloads and deletion</h2>
       <p>
         PNG and CSV files are generated on your device when you request them.
         Amounts mode includes money values. Percentage mode uses category shares
-        and indexed year totals, hiding money values including those embedded in
-        category names. Downloads remain on your device until you delete them.
+        and indexed year totals, hiding calculated amounts and recognizable
+        currency-labelled amounts in names. Plan and category names remain
+        visible; unlabelled numbers in names may remain. Downloads remain on
+        your device until you delete them.
       </p>
       <p>
-        Use “Disconnect and clear data” to erase the app’s session and in-memory
-        records. You can also clear this site’s browser data, and revoke
-        authorization in{" "}
+        Use “Disconnect and clear data” to erase the app’s session, cached
+        summaries, and in-memory records. You can also clear this site’s browser
+        data, and revoke authorization in{" "}
         <a href="https://app.ynab.com/settings">YNAB Account Settings</a>. For
         privacy or deletion requests,{" "}
         <a href="https://chekalsky.com">contact Ilya Chekalsky</a>. We retain no
@@ -138,21 +155,42 @@ function Preview() {
     </figure>
   );
 }
-function Dashboard({ data }: { data: ChartData }) {
+function Dashboard({
+  data,
+  cache,
+  onPrivacyChange,
+  onCacheAvailabilityChange,
+}: {
+  data: ChartData;
+  cache: TabCache;
+  onPrivacyChange: (hidden: boolean) => void;
+  onCacheAvailabilityChange: (available: boolean) => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const host = ref.current!;
     host.innerHTML = markup;
-    return mountDashboard(host, data);
-  }, [data]);
+    return mountDashboard(host, data, {
+      view: {
+        ...cache.read<SavedView>("plan.view"),
+        display: cache.read("display") === "amounts" ? "amounts" : "percent",
+      },
+      save: (view: SavedView) => {
+        cache.write("display", view.display);
+        cache.write("plan.view", view);
+        onPrivacyChange(view.display === "percent");
+        onCacheAvailabilityChange(cache.available);
+      },
+    });
+  }, [data, cache, onPrivacyChange, onCacheAvailabilityChange]);
   return <div ref={ref} />;
 }
 function App() {
-  const [token, setToken] = useState<Token | null>(() =>
-    location.pathname.startsWith("/privacy") ? null : readToken(),
-  );
+  const [token, setToken] = useState<Token | null>(() => readToken());
   const [client, setClient] = useState("");
   const [configReady, setConfigReady] = useState(false);
+  const [storageReady] = useState(canSaveSession);
+  const [hideAmounts, setHideAmounts] = useState(true);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [planId, setPlanId] = useState("");
   const [error, setError] = useState(callbackError || "");
@@ -160,15 +198,23 @@ function App() {
   const [data, setData] = useState<ChartData | null>(null);
   const [progress, setProgress] = useState<string[]>([]);
   const [retry, setRetry] = useState(0);
-  const cache = useRef(new Map<string, Month>());
+  const session = useRef<YnabSession | null>(null);
+  const refreshRequested = useRef(false);
+  const [checkedAt, setCheckedAt] = useState(0);
+  const [cacheAvailable, setCacheAvailable] = useState(true);
+  const [rateLimitUntil, setRateLimitUntil] = useState(0);
   const request = useRef<AbortController | null>(null);
-  const activePlan = useRef("");
+  const loadedPlan = useRef("");
   useEffect(() => {
     const controller = new AbortController();
     fetch("/config.json", { signal: controller.signal, cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((c) => {
-        setClient(typeof c.clientId === "string" ? c.clientId : "");
+        setClient(
+          typeof c.clientId === "string" && c.clientId.trim().length >= 8
+            ? c.clientId.trim()
+            : "",
+        );
         setConfigReady(true);
       })
       .catch(() => {
@@ -181,15 +227,32 @@ function App() {
   }, []);
   function disconnect() {
     request.current?.abort();
-    clearSession();
-    cache.current.clear();
+    const cleared = clearSession();
+    const cacheCleared = session.current?.cache.clear() ?? true;
+    session.current = null;
+    refreshRequested.current = false;
     setToken(null);
     setData(null);
     setPlans([]);
     setPlanId("");
-    activePlan.current = "";
-    setError("");
+    setCheckedAt(0);
+    setRateLimitUntil(0);
+    loadedPlan.current = "";
+    setHideAmounts(true);
+    setError(
+      cleared && cacheCleared
+        ? ""
+        : "Disconnected. Browser storage could not be cleared. Clear this site’s data in your browser settings.",
+    );
     setProgress([]);
+  }
+  function retryLoading(refresh = false) {
+    if (refresh || !planId) refreshRequested.current = true;
+    if (planId) setRetry((r) => r + 1);
+    else {
+      setError("");
+      setToken((t) => (t ? { ...t } : null));
+    }
   }
   useEffect(() => {
     if (!token) return;
@@ -203,23 +266,51 @@ function App() {
     return () => clearTimeout(id);
   }, [token]);
   useEffect(() => {
-    if (!token) return;
+    if (!rateLimitUntil) return;
+    const timer = setTimeout(
+      () => setRateLimitUntil(0),
+      Math.max(0, rateLimitUntil - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [rateLimitUntil]);
+  useEffect(() => {
+    if (!token || !acceptsPrivacy(token) || privacyRoute) return;
     const controller = new AbortController();
+    request.current = controller;
     setBusy(true);
-    get<{ plans: Plan[]; default_plan?: Plan }>(
-      "/plans",
-      token.accessToken,
-      controller.signal,
-    )
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        setPlans(result.plans);
-        setPlanId(result.default_plan?.id || result.plans[0]?.id || "");
-        if (!result.plans.length)
-          setError("No accessible YNAB plans were found.");
-      })
+    async function connect() {
+      const cache = await openTabCache(token!);
+      if (controller.signal.aborted) return;
+      const connection = new YnabSession(token!.accessToken, cache);
+      session.current = connection;
+      let display = cache.read<string>("display");
+      if (display !== "amounts" && display !== "percent") {
+        display = "percent";
+        cache.write("display", display);
+      }
+      setHideAmounts(display === "percent");
+      const refreshing = refreshRequested.current;
+      refreshRequested.current = false;
+      const result = await connection.catalog(controller.signal, refreshing);
+      if (controller.signal.aborted) return;
+      setPlans(result.plans);
+      const selected = connection.selectedPlan();
+      setPlanId(
+        result.plans.some((p) => p.id === selected)
+          ? selected!
+          : result.defaultPlanId,
+      );
+      setCacheAvailable(cache.available);
+      if (!result.plans.length)
+        setError("No accessible YNAB plans were found.");
+    }
+    connect()
       .catch((e) => {
-        if (!controller.signal.aborted) setError(e.message);
+        if (controller.signal.aborted) return;
+        if (e instanceof ApiError && e.status === 401) disconnect();
+        if (e instanceof ApiError && e.status === 429)
+          setRateLimitUntil(e.retryAt);
+        setError(e.message);
       })
       .finally(() => {
         if (!controller.signal.aborted) setBusy(false);
@@ -227,136 +318,84 @@ function App() {
     return () => controller.abort();
   }, [token]);
   useEffect(() => {
-    if (!token || !planId) return;
+    if (
+      !token ||
+      !acceptsPrivacy(token) ||
+      !planId ||
+      !session.current ||
+      privacyRoute
+    )
+      return;
     const controller = new AbortController();
     request.current = controller;
-    if (activePlan.current !== planId) {
-      cache.current.clear();
-      activePlan.current = planId;
-    }
-    setData(null);
+    const connection = session.current;
+    const refreshing = refreshRequested.current;
+    refreshRequested.current = false;
+    if (loadedPlan.current !== planId) setData(null);
     setError("");
     setBusy(true);
     setProgress([]);
-    async function load() {
-      const plan = plans.find((p) => p.id === planId)!;
-      const [categories, index, settings] = await Promise.all([
-        get<{ category_groups: Group[] }>(
-          `/plans/${planId}/categories`,
-          token!.accessToken,
-          controller.signal,
-        ),
-        get<{ months: { month: string; deleted: boolean }[] }>(
-          `/plans/${planId}/months`,
-          token!.accessToken,
-          controller.signal,
-        ),
-        plan.currency_format
-          ? Promise.resolve(null)
-          : get<{
-              settings: {
-                currency_format: NonNullable<Plan["currency_format"]>;
-              };
-            }>(
-              `/plans/${planId}/settings`,
-              token!.accessToken,
-              controller.signal,
-            ),
-      ]);
-      const now = new Date();
-      const available = index.months
-        .filter(
-          (m) =>
-            !m.deleted &&
-            m.month <=
-              `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`,
-        )
-        .map((m) => m.month);
-      const years = eligibleYears(available, now);
-      if (!years.length)
-        throw new Error(
-          "This plan has no complete calendar years yet. The current year becomes available in December.",
-        );
-      const required = available.filter((id) =>
-        years.includes(Number(id.slice(0, 4))),
-      );
-      function update() {
-        setProgress(
-          years.map((year) => {
-            const ids = required.filter((id) => id.startsWith(String(year)));
-            return `${year} · ${ids.filter((id) => cache.current.has(id)).length}/${ids.length} months`;
-          }),
-        );
-      }
-      update();
-      await loadMonths(
-        required,
-        cache.current,
-        async (id) => {
-          const response = await get<{ month: Month }>(
-            `/plans/${planId}/months/${id}`,
-            token!.accessToken,
-            controller.signal,
-          );
-          return {
-            month: response.month.month,
-            categories: response.month.categories.map((c) => ({
-              id: c.id,
-              name: c.name,
-              activity: c.activity,
-              category_group_id: c.category_group_id,
-              category_group_name: c.category_group_name,
-              hidden: c.hidden,
-              internal: c.internal,
-              deleted: c.deleted,
-            })),
-          };
-        },
-        update,
-        controller.signal,
-      );
-      if (controller.signal.aborted) return;
-      if (required.some((id) => !cache.current.has(id)))
-        throw new Error(
-          "Some months are missing. Resume loading to complete this view.",
-        );
-      setData(
-        chartData(
-          {
-            ...plan,
-            currency_format:
-              plan.currency_format || settings?.settings.currency_format,
-          },
-          categories.category_groups,
-          required.map((id) => cache.current.get(id)!),
-          years,
-          now,
-        ),
-      );
-    }
-    load()
+    connection
+      .load(planId, controller.signal, setProgress, refreshing)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        loadedPlan.current = planId;
+        setData(result.data);
+        setPlans(result.catalog.plans);
+        setCheckedAt(result.checkedAt);
+        setCacheAvailable(result.cacheAvailable);
+      })
       .catch((e) => {
-        if (!controller.signal.aborted) {
-          if (e instanceof ApiError && e.status === 401) {
-            clearSession();
-            setToken(null);
-            cache.current.clear();
-          }
-          setError(e.message);
-        }
+        if (controller.signal.aborted) return;
+        if (refreshing) refreshRequested.current = true;
+        if (e instanceof ApiError && e.status === 401) disconnect();
+        if (e instanceof ApiError && e.status === 429)
+          setRateLimitUntil(e.retryAt);
+        setError(e.message);
       })
       .finally(() => {
         if (!controller.signal.aborted) setBusy(false);
       });
     return () => controller.abort();
-  }, [token, planId, retry, plans]);
-  if (location.pathname.replace(/\/$/, "") === "/privacy") return <Privacy />;
+  }, [token, planId, retry]);
+  if (privacyRoute) return <Privacy />;
+  if (token && !acceptsPrivacy(token))
+    return (
+      <>
+        <main className="document privacy-update">
+          <a href="/">Sankey YoY for YNAB</a>
+          <h1>Keep comparisons in this tab.</h1>
+          <p>
+            The updated app can reuse your summaries when you reload. The cache
+            and view settings stay in this tab until authorization expires, you
+            disconnect, or the tab session ends. Nothing is sent to our server.
+          </p>
+          <p>
+            <a href="/privacy">Read the updated privacy policy</a> before
+            continuing. We won’t request or display your YNAB data until you
+            continue.
+          </p>
+          <div className="recovery-actions">
+            <button
+              className="primary"
+              onClick={() => setToken(acceptPrivacy(token))}
+            >
+              Continue with tab cache
+            </button>
+            <button onClick={disconnect}>Disconnect and clear data</button>
+          </div>
+        </main>
+        <Footer />
+      </>
+    );
   if (!token)
     return (
       <>
         <main className="connect">
           <div className="landing-brand">
-            <p className="eyebrow">Sankey YoY for YNAB</p>
+            <a className="brand" href="/">
+              Sankey YoY for YNAB
+            </a>
             <a href="https://api.ynab.com">
               <img
                 src="/works-with-ynab.svg"
@@ -378,7 +417,7 @@ function App() {
           )}
           <button
             className="primary"
-            disabled={!client}
+            disabled={!client || !storageReady}
             onClick={() => {
               try {
                 authorize(client);
@@ -389,12 +428,19 @@ function App() {
               }
             }}
           >
-            Connect to YNAB
+            {configReady ? "Connect to YNAB" : "Loading connection…"}
           </button>
           <p className="fine">
-            Read-only access. Financial data stays in this tab.{" "}
+            Read-only access. Summaries are cached only in this tab until
+            authorization expires or you disconnect.{" "}
             <a href="/privacy">Privacy</a>
           </p>
+          {!storageReady && (
+            <p className="message" role="status">
+              Browser session storage is unavailable. Allow storage for this
+              site to connect securely. No YNAB data has been requested.
+            </p>
+          )}
           {configReady && !client && (
             <p className="message">
               YNAB connection is being configured. Please check back soon.
@@ -420,7 +466,7 @@ function App() {
           >
             {plans.map((plan) => (
               <option key={plan.id} value={plan.id}>
-                {plan.name}
+                {privateLabel(plan.name, hideAmounts)}
               </option>
             ))}
           </select>
@@ -428,11 +474,8 @@ function App() {
         <nav>
           <a href="/privacy">Privacy</a>
           <button
-            onClick={() => {
-              cache.current.clear();
-              setRetry((r) => r + 1);
-            }}
-            disabled={busy}
+            onClick={() => retryLoading(true)}
+            disabled={busy || rateLimitUntil > Date.now()}
           >
             Refresh
           </button>
@@ -441,14 +484,13 @@ function App() {
       </header>
       {error && (
         <div className="loading">
-          <p role="alert">{error}</p>
+          <p role="alert">
+            {error}
+            {data ? " The last complete view is still available below." : ""}
+          </p>
           <button
-            disabled={busy}
-            onClick={() =>
-              plans.length
-                ? setRetry((r) => r + 1)
-                : setToken((t) => (t ? { ...t } : null))
-            }
+            disabled={busy || rateLimitUntil > Date.now()}
+            onClick={() => retryLoading()}
           >
             Resume loading
           </button>
@@ -456,7 +498,11 @@ function App() {
       )}
       {busy && (
         <section className="loading" role="status">
-          <p>Loading annual category summaries…</p>
+          <p>
+            {data
+              ? "Checking for changes… Your saved view remains available."
+              : "Loading annual category summaries…"}
+          </p>
           <ul>
             {progress.map((p) => (
               <li key={p}>{p}</li>
@@ -464,9 +510,29 @@ function App() {
           </ul>
         </section>
       )}
-      {data && <Dashboard data={data} />}
+      {data && (
+        <>
+          <p className="cache-status" role="status">
+            {cacheAvailable
+              ? `${busy || error ? "Showing saved data" : "Saved in this tab"} · Checked ${new Date(checkedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. Refresh to check YNAB for changes.`
+              : "Browser storage is unavailable or full. View changes may not survive a reload; reloading may use more YNAB requests."}
+          </p>
+          {session.current && (
+            <Dashboard
+              data={data}
+              cache={session.current.cache}
+              onPrivacyChange={setHideAmounts}
+              onCacheAvailabilityChange={setCacheAvailable}
+            />
+          )}
+        </>
+      )}
       <Footer />
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <Recovery>
+    <App />
+  </Recovery>,
+);

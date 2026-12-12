@@ -1,0 +1,346 @@
+import { get, loadMonths, ApiError } from "./api";
+import {
+  chartData,
+  eligibleYears,
+  type Category,
+  type Group,
+  type Month,
+  type Plan,
+} from "./data";
+import { TabCache } from "./session-cache";
+
+type Catalog = { plans: Plan[]; defaultPlanId: string };
+type PlanCache = {
+  plan: Plan;
+  groups: Group[];
+  monthIds: string[];
+  calendar: string;
+  checkedAt: number;
+};
+type CachedMonth = {
+  month: string;
+  activity: [string, number][];
+  historical: Category[];
+};
+const calendarMonth = (now: Date) =>
+  `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+const planSummary = (p: Plan): Plan => ({
+  id: p.id,
+  name: p.name,
+  first_month: p.first_month,
+  last_month: p.last_month,
+  last_modified_on: p.last_modified_on,
+  currency_format: p.currency_format && {
+    iso_code: p.currency_format.iso_code,
+    decimal_digits: p.currency_format.decimal_digits,
+  },
+});
+const categorySummary = (c: Category): Category => ({
+  id: c.id,
+  name: c.name,
+  activity: c.activity,
+  category_group_id: c.category_group_id,
+  category_group_name: c.category_group_name,
+  hidden: c.hidden,
+  internal: c.internal,
+  deleted: c.deleted,
+});
+
+function validPlan(p: Plan) {
+  return (
+    p &&
+    typeof p.id === "string" &&
+    typeof p.name === "string" &&
+    typeof p.first_month === "string" &&
+    typeof p.last_month === "string"
+  );
+}
+function validCategory(c: Category) {
+  return (
+    c &&
+    typeof c.id === "string" &&
+    typeof c.name === "string" &&
+    typeof c.category_group_id === "string" &&
+    Number.isSafeInteger(c.activity)
+  );
+}
+function validPlanCache(value: PlanCache | null): value is PlanCache {
+  return (
+    !!value &&
+    validPlan(value.plan) &&
+    typeof value.calendar === "string" &&
+    Number.isFinite(value.checkedAt) &&
+    Array.isArray(value.monthIds) &&
+    value.monthIds.every(
+      (id) => typeof id === "string" && /^\d{4}-\d{2}-01$/.test(id),
+    ) &&
+    Array.isArray(value.groups) &&
+    value.groups.every(
+      (g) =>
+        g &&
+        typeof g.name === "string" &&
+        Array.isArray(g.categories) &&
+        g.categories.every(validCategory),
+    )
+  );
+}
+
+export class YnabSession {
+  private months = new Map<string, Month>();
+  private activePlan = "";
+  constructor(
+    private token: string,
+    readonly cache: TabCache,
+  ) {}
+
+  private assertActive(signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (this.cache.expired) {
+      this.months.clear();
+      this.cache.clear();
+      throw new ApiError(401);
+    }
+  }
+
+  private async request<T>(path: string, signal: AbortSignal): Promise<T> {
+    this.assertActive(signal);
+    const retryAt = this.cache.read<number>("retryAt");
+    if (typeof retryAt === "number" && retryAt > Date.now())
+      throw new ApiError(429, retryAt);
+    try {
+      const result = await get<T>(path, this.token, signal);
+      this.assertActive(signal);
+      return result;
+    } catch (error) {
+      if (!signal.aborted && error instanceof ApiError && error.status === 429)
+        this.cache.write("retryAt", error.retryAt);
+      throw error;
+    }
+  }
+
+  async catalog(signal: AbortSignal, refresh = false): Promise<Catalog> {
+    this.assertActive(signal);
+    const saved = this.cache.read<Catalog>("catalog");
+    if (
+      !refresh &&
+      saved &&
+      Array.isArray(saved.plans) &&
+      saved.plans.every(validPlan)
+    )
+      return saved;
+    const response = await this.request<{ plans: Plan[]; default_plan?: Plan }>(
+      "/plans",
+      signal,
+    );
+    const result = {
+      plans: response.plans.map(planSummary),
+      defaultPlanId: response.default_plan?.id || response.plans[0]?.id || "",
+    };
+    this.cache.write("catalog", result);
+    return result;
+  }
+
+  selectedPlan(): string | undefined {
+    return this.cache.read<PlanCache>("plan.meta")?.plan?.id;
+  }
+
+  async load(
+    planId: string,
+    signal: AbortSignal,
+    progress: (rows: string[]) => void,
+    refresh = false,
+    now = new Date(),
+  ) {
+    this.assertActive(signal);
+    const calendar = calendarMonth(now);
+    let saved = this.cache.read<PlanCache>("plan.meta");
+    if (!validPlanCache(saved) || saved.plan.id !== planId) {
+      this.cache.clear("plan.");
+      saved = null;
+    }
+    if (this.activePlan !== planId) {
+      this.months.clear();
+      this.activePlan = planId;
+    }
+    const check = refresh || (!!saved && saved.calendar !== calendar);
+    const catalog = await this.catalog(signal, check);
+    const latest = catalog.plans.find((p) => p.id === planId);
+    if (!latest) {
+      this.cache.clear("plan.");
+      this.months.clear();
+      throw new Error(
+        "This YNAB plan is no longer accessible. Choose another plan or reconnect.",
+      );
+    }
+    // Never infer unchanged categories from equal monthly totals: recategorizing
+    // spending can leave those totals identical. An unknown revision is a miss.
+    if (
+      check &&
+      saved &&
+      (!latest.last_modified_on ||
+        !Number.isFinite(Date.parse(latest.last_modified_on)) ||
+        saved.plan.last_modified_on !== latest.last_modified_on)
+    ) {
+      this.cache.clear("plan.meta");
+      this.cache.clear("plan.month.");
+      this.months.clear();
+      saved = null;
+    }
+    if (!saved || saved.calendar !== calendar) {
+      const [categories, index, settings] = await Promise.all([
+        this.request<{ category_groups: Group[] }>(
+          `/plans/${planId}/categories`,
+          signal,
+        ),
+        this.request<{ months: { month: string; deleted: boolean }[] }>(
+          `/plans/${planId}/months`,
+          signal,
+        ),
+        latest.currency_format
+          ? Promise.resolve(null)
+          : this.request<{
+              settings: {
+                currency_format: NonNullable<Plan["currency_format"]>;
+              };
+            }>(`/plans/${planId}/settings`, signal),
+      ]);
+      this.assertActive(signal);
+      saved = {
+        plan: planSummary({
+          ...latest,
+          currency_format:
+            latest.currency_format || settings?.settings.currency_format,
+        }),
+        groups: categories.category_groups.map((g) => ({
+          id: g.id,
+          name: g.name,
+          internal: g.internal,
+          deleted: g.deleted,
+          categories: g.categories.map((c) => ({
+            ...categorySummary(c),
+            activity: 0,
+          })),
+        })),
+        monthIds: index.months.filter((m) => !m.deleted).map((m) => m.month),
+        calendar,
+        checkedAt: now.getTime(),
+      };
+      this.cache.write("plan.meta", saved);
+    } else if (check) {
+      saved = { ...saved, checkedAt: now.getTime() };
+      this.cache.write("plan.meta", saved);
+    }
+    const available = saved.monthIds.filter((id) => id <= calendar);
+    const years = eligibleYears(available, now);
+    if (!years.length)
+      throw new Error(
+        "This plan has no complete calendar years yet. The current year becomes available in December.",
+      );
+    const required = available.filter((id) =>
+      years.includes(Number(id.slice(0, 4))),
+    );
+    const known = new Map(
+      saved.groups.flatMap((group) =>
+        group.categories.map(
+          (category) =>
+            [
+              category.id,
+              { ...category, category_group_name: group.name },
+            ] as const,
+        ),
+      ),
+    );
+    for (const id of required) {
+      const cached = this.cache.read<CachedMonth>("plan.month." + id);
+      if (
+        cached?.month === id &&
+        Array.isArray(cached.activity) &&
+        cached.activity.every(
+          (entry) =>
+            Array.isArray(entry) &&
+            entry.length === 2 &&
+            typeof entry[0] === "string" &&
+            known.has(entry[0]) &&
+            Number.isSafeInteger(entry[1]),
+        ) &&
+        Array.isArray(cached.historical) &&
+        cached.historical.every(validCategory)
+      ) {
+        this.months.set(id, {
+          month: id,
+          categories: [
+            ...cached.activity.map(([categoryId, activity]) => ({
+              ...known.get(categoryId)!,
+              activity,
+              internal: false,
+              deleted: false,
+            })),
+            ...cached.historical,
+          ],
+        });
+      }
+    }
+    const update = () =>
+      progress(
+        years.map((year) => {
+          const ids = required.filter((id) => id.startsWith(String(year)));
+          return `${year} · ${ids.filter((id) => this.months.has(id)).length}/${ids.length} months`;
+        }),
+      );
+    update();
+    await loadMonths(
+      required,
+      this.months,
+      async (id) => {
+        const response = await this.request<{ month: Month }>(
+          `/plans/${planId}/months/${id}`,
+          signal,
+        );
+        const month = {
+          month: response.month.month,
+          categories: response.month.categories.map(categorySummary),
+        };
+        if (
+          month.month !== id ||
+          month.categories.some((c) => !Number.isSafeInteger(c.activity))
+        )
+          throw new Error(
+            "YNAB returned an invalid month summary. Resume to try again.",
+          );
+        // Keep category metadata once in plan.meta rather than repeating it in
+        // every month. Preserve zero entries to distinguish zero from absence.
+        const included = month.categories.filter(
+          (c) => !c.internal && !c.deleted,
+        );
+        const cached: CachedMonth = {
+          month: id,
+          activity: included
+            .filter((c) => known.has(c.id))
+            .map((c) => [c.id, c.activity]),
+          historical: included.filter((c) => !known.has(c.id)),
+        };
+        this.cache.write("plan.month." + id, cached);
+        return month;
+      },
+      update,
+      signal,
+    );
+    this.assertActive(signal);
+    if (required.some((id) => !this.months.has(id)))
+      throw new Error(
+        "Some months are missing. Resume loading to complete this view.",
+      );
+    return {
+      data: chartData(
+        saved.plan,
+        saved.groups,
+        required.map((id) => this.months.get(id)!),
+        years,
+        now,
+      ),
+      catalog,
+      checkedAt: saved.checkedAt,
+      cacheAvailable: this.cache.available,
+    };
+  }
+}

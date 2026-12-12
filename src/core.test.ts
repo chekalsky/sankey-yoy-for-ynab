@@ -40,6 +40,81 @@ describe("calendar history", () => {
     ));
 });
 describe("monthly aggregation", () => {
+  it("uses YNAB group and category order even when month responses are shuffled", () => {
+    const category = (id: string, group: string, hidden = false) => ({
+      id,
+      name: id,
+      category_group_id: group,
+      category_group_name: group,
+      hidden,
+      internal: false,
+      deleted: false,
+      activity: -1000,
+    });
+    const first = category("Z first", "Z group"),
+      second = category("A second", "Z group", true),
+      third = category("B third", "A group"),
+      historicalInGroup = category("Historical in Z", "Z group"),
+      historicalInEmptyGroup = category("Historical in empty group", "First group"),
+      historical = category("Historical", "Old group");
+    const groups: Group[] = [
+      {
+        id: "first",
+        name: "First group",
+        internal: false,
+        deleted: false,
+        categories: [],
+      },
+      {
+        id: "z",
+        name: "Z group",
+        internal: false,
+        deleted: false,
+        categories: [first, second],
+      },
+      {
+        id: "a",
+        name: "A group",
+        internal: false,
+        deleted: false,
+        categories: [third],
+      },
+    ];
+    const result = chartData(
+      plan,
+      groups,
+      [
+        {
+          month: "2023-01-01",
+          categories: [
+            historical,
+            third,
+            historicalInGroup,
+            historicalInEmptyGroup,
+            { ...second, activity: -900000 },
+            first,
+          ],
+        },
+      ],
+      [2023],
+    );
+    expect(result.records.map((r) => r.name)).toEqual([
+      "Historical in empty group",
+      "Z first",
+      "A second",
+      "Historical in Z",
+      "B third",
+      "Historical",
+    ]);
+    expect(result.records.map((r) => r.group)).toEqual([
+      "First group",
+      "Z group",
+      "Z group",
+      "Z group",
+      "A group",
+      "Old group",
+    ]);
+  });
   it("keeps hidden history, current names, refunds and currency; excludes payment bookkeeping", () => {
     const group = {
       id: "g",
@@ -146,6 +221,10 @@ describe("OAuth callbacks", () => {
   beforeEach(() => {
     values = new Map();
     vi.stubGlobal("sessionStorage", {
+      get length() {
+        return values.size;
+      },
+      key: (i: number) => [...values.keys()][i] ?? null,
       getItem: (k: string) => values.get(k) || null,
       setItem: (k: string, v: string) => values.set(k, v),
       removeItem: (k: string) => values.delete(k),

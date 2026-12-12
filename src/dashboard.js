@@ -1,6 +1,10 @@
-export function mountDashboard(host, DATA) {
+import { privateLabel, csvLabel } from "./privacy";
+import { restoreView } from "./view";
+
+export function mountDashboard(host, DATA, preferences = {}) {
   const lifecycle = new AbortController();
   let observer;
+  let exportTask = 0;
   const document = {
     getElementById: (id) => host.querySelector("#" + id),
     querySelectorAll: (selector) => host.querySelectorAll(selector),
@@ -15,7 +19,11 @@ export function mountDashboard(host, DATA) {
   ("use strict");
 
   const years = DATA.years,
-    records = DATA.records.map((r, i) => ({ ...r, id: i }));
+    records = DATA.records.map((r, i) => ({
+      ...r,
+      sourceId: r.id || String(i),
+      id: i,
+    }));
   const groupNames = [...new Set(records.map((r) => r.group))];
   const palette = [
     "#007f86",
@@ -61,15 +69,9 @@ export function mountDashboard(host, DATA) {
       notation: "compact",
       maximumFractionDigits: 1,
     }).format(v / 1000);
-  const clean = (s) =>
-    (state.display === "percent"
-      ? s.replace(/\s*(?:\|\s*)?\p{Sc}\s*\d[\d.,]*(?:\s*[kKmM])?/gu, "")
-      : s
-    ).trim();
+  const clean = (s) => privateLabel(s, state.display === "percent");
   const chevron =
     '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>';
-  const sortIcon =
-    '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m5 6 3-3 3 3m-6 4 3 3 3-3"/></svg>';
   const months = [
     "Jan",
     "Feb",
@@ -84,15 +86,32 @@ export function mountDashboard(host, DATA) {
     "Nov",
     "Dec",
   ];
+  const restored = restoreView(
+    preferences.view,
+    records.map((r) => r.sourceId),
+    years,
+  );
   let state = {
-    level: "groups",
-    display: "amounts",
-    selected: new Set(records.map((r) => r.id)),
-    sort: String(years.at(-1)),
-    desc: true,
-    shownYears: new Set(years),
+    level: restored.level,
+    display: restored.display,
+    selected: new Set(
+      records
+        .filter((r) => restored.selectedIds.includes(r.sourceId))
+        .map((r) => r.id),
+    ),
+    shownYears: new Set(restored.years),
   };
-  const persist = () => {};
+  const persist = () =>
+    preferences.save?.({
+      level: state.level,
+      display: state.display,
+      selectedIds: records
+        .filter((r) => state.selected.has(r.id))
+        .map((r) => r.sourceId),
+      allCategories: state.selected.size === records.length,
+      years: visibleYears(),
+      availableYears: years,
+    });
   function visibleYears() {
     return years.filter((y) => state.shownYears.has(y));
   }
@@ -209,7 +228,7 @@ export function mountDashboard(host, DATA) {
         if (!matches.length) return "";
         const count = children.filter((r) => state.selected.has(r.id)).length;
         const gi = groupNames.indexOf(g);
-        return `<div class="filter-group"><div class="group-heading"><label><input type="checkbox" data-group="${gi}" ${count === children.length ? "checked" : ""}><span class="swatch" style="background:${colors[g]}"></span><span>${esc(clean(g))}</span><span class="group-count" data-count="${gi}">${count}/${children.length}</span></label><button class="expand" aria-label="Show or hide categories in ${esc(clean(g))}" aria-expanded="${query ? "true" : "false"}" data-expand="${gi}">${chevron}</button></div><div class="children" id="children-${gi}" ${query ? "" : "hidden"}>${matches.map((r) => `<label class="child"><input type="checkbox" data-category="${r.id}" ${state.selected.has(r.id) ? "checked" : ""}><span>${esc(clean(r.name))}</span></label>`).join("")}</div></div>`;
+        return `<div class="filter-group"><div class="group-heading"><label><input type="checkbox" data-group="${gi}" ${count === children.length ? "checked" : ""}><span class="swatch" style="background:${colors[g]}"></span><span class="group-name">${esc(clean(g))}</span><span class="group-count" data-count="${gi}">${count}/${children.length}</span></label><button class="expand" aria-label="Show or hide categories in ${esc(clean(g))}" aria-expanded="${query ? "true" : "false"}" data-expand="${gi}">${chevron}</button></div><div class="children" id="children-${gi}" ${query ? "" : "hidden"}>${matches.map((r) => `<label class="child"><input type="checkbox" data-category="${r.id}" ${state.selected.has(r.id) ? "checked" : ""}><span>${esc(clean(r.name))}</span></label>`).join("")}</div></div>`;
       })
       .join("");
     syncFilters();
@@ -229,9 +248,15 @@ export function mountDashboard(host, DATA) {
         n = rs.filter((r) => state.selected.has(r.id)).length;
       e.checked = n === rs.length;
       e.indeterminate = n > 0 && n < rs.length;
+      const name = clean(groupNames[+e.dataset.group]),
+        heading = e.closest(".group-heading");
+      heading.querySelector(".group-name").textContent = name;
+      heading
+        .querySelector("[data-expand]")
+        .setAttribute("aria-label", `Show or hide categories in ${name}`);
       e.setAttribute(
         "aria-label",
-        `${clean(groupNames[+e.dataset.group])}: ${n} of ${rs.length} categories selected`,
+        `${name}: ${n} of ${rs.length} categories selected`,
       );
     });
     document.querySelectorAll("[data-count]").forEach((e) => {
@@ -258,29 +283,29 @@ export function mountDashboard(host, DATA) {
       .forEach((e) => (e.checked = state.shownYears.has(+e.dataset.year)));
   }
   function render() {
+    exportTask++;
+    $("export-png").textContent = "Export PNG";
     controls();
     syncFilters();
     const shown = visibleYears(),
       items = displayItems(),
       totals = years.map((_, i) => items.reduce((s, r) => s + r.values[i], 0));
-    if (
-      state.sort !== "name" &&
-      !shown.includes(+state.sort) &&
-      !comparisons().some((c) => state.sort === "d" + c.year)
-    ) {
-      state.sort = String(shown.at(-1) || "name");
-      state.desc = state.sort !== "name";
-    }
     const [a, b] = bounds(),
-      periodLabel = months[a] + "–" + months[b];
-    $("cards").style.gridTemplateColumns =
-      `repeat(${Math.max(1, shown.length)}, minmax(0,1fr))`;
+      periodLabel = months[a] + "–" + months[b],
+      width = $("chart-scroll").clientWidth || 1120,
+      maxColumns = Math.max(1, Math.floor(width / 140)),
+      rows = Math.max(1, Math.ceil(shown.length / maxColumns)),
+      columns = Math.max(1, Math.ceil(shown.length / rows)),
+      compactTotals = width / columns < 200;
+    $("cards").style.gridTemplateColumns = `repeat(${columns}, minmax(0,1fr))`;
+    $("cards").classList.toggle("compact", compactTotals);
     $("cards").innerHTML = shown
       .map((year, j) => {
         const i = years.indexOf(year),
           p = years.indexOf(shown[j - 1]),
-          d = j ? delta(totals[i], totals[p]) : null;
-        return `<div class="panel year-card"><div class="card-year"><span>${year}</span><span class="${DATA.partialYears.includes(year) ? "partial" : ""}" ${DATA.partialYears.includes(year) ? 'title="Current year. Partial data is used."' : ""}>${DATA.partialYears.includes(year) ? "Partial year" : periodLabel}</span></div><div class="amount">${totalText({ values: totals, present: years.map(() => true) }, i)}</div><div class="delta">${j ? `<div class="delta-main"><span class="${d.cls}">${d.text}</span><span>vs ${shown[j - 1]}${year - shown[j - 1] > 1 ? " (" + (year - shown[j - 1]) + " years)" : ""}</span></div>` : ""}</div></div>`;
+          d = j ? delta(totals[i], totals[p]) : null,
+          total = { values: totals, present: years.map(() => true) };
+        return `<div class="panel year-card"><div class="card-year"><span>${year}</span><span class="${DATA.partialYears.includes(year) ? "partial" : ""}" ${DATA.partialYears.includes(year) ? 'title="Current year. Partial data is used."' : ""}>${DATA.partialYears.includes(year) ? "Partial year" : periodLabel}</span></div><div class="amount" title="${esc(totalText(total, i))}">${totalText(total, i, compactTotals)}</div><div class="delta">${j ? `<div class="delta-main"><span class="${d.cls}">${d.text}</span><span>vs ${shown[j - 1]}${year - shown[j - 1] > 1 ? " (" + (year - shown[j - 1]) + " years)" : ""}</span></div>` : ""}</div></div>`;
       })
       .join("");
     $("notice").hidden = !shown.length;
@@ -304,16 +329,7 @@ export function mountDashboard(host, DATA) {
     hideTooltip();
     const shown = visibleYears(),
       indices = shown.map((y) => years.indexOf(y));
-    const active = items
-      .filter((r) => indices.some((i) => r.values[i] > 0))
-      .sort((a, b) => {
-        const ga = groupNames.indexOf(a.group) - groupNames.indexOf(b.group);
-        return (
-          ga ||
-          Math.max(...indices.map((i) => b.values[i])) -
-            Math.max(...indices.map((i) => a.values[i]))
-        );
-      });
+    const active = items.filter((r) => indices.some((i) => r.values[i] > 0));
     if (!shown.length || !active.length) {
       $("chart-workspace").style.minWidth = "0";
       $("chart").style.minWidth = "0";
@@ -335,7 +351,6 @@ export function mountDashboard(host, DATA) {
       xs = shown.map((_, i) => pad + i * column);
     $("chart-workspace").style.minWidth = "0";
     $("chart").style.minWidth = "0";
-    $("cards").classList.toggle("compact", dense);
     $("chart").classList.toggle("chart-dense", dense);
     $("chart").classList.toggle("chart-tight", tight);
     const chartValues = active.map((r) =>
@@ -365,7 +380,7 @@ export function mountDashboard(host, DATA) {
       });
     });
 
-    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Sankey comparison of selected ${state.level === "groups" ? "category groups" : "categories"} across ${shown.join(", ")}. ${state.display === "percent" ? "Category values are percentages of each year’s selected total." : "Amounts in euros."}">`;
+    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Sankey comparison of selected ${state.level === "groups" ? "category groups" : "categories"} across ${shown.join(", ")}. ${state.display === "percent" ? "Category values are percentages of each year’s selected total." : `Amounts in ${esc(DATA.currency)}.`}">`;
     if (dense)
       shown.forEach((y, k) => {
         svg += `<text class="year-heading" x="${xs[k]}" y="17">${y}</text>`;
@@ -459,27 +474,6 @@ export function mountDashboard(host, DATA) {
     $("chart-panel").classList.remove("has-hover");
     hideTooltip();
   }
-  function sorted(items) {
-    return [...items].sort((a, b) => {
-      let av, bv;
-      if (state.sort === "name") {
-        av = clean(a.name);
-        bv = clean(b.name);
-        return (state.desc ? -1 : 1) * av.localeCompare(bv);
-      } else if (state.sort.startsWith("d")) {
-        const c = comparisons().find((c) => state.sort === "d" + c.year);
-        if (!c) return 0;
-        av = a.values[c.i] - a.values[c.p];
-        bv = b.values[c.i] - b.values[c.p];
-      } else {
-        const i = years.indexOf(+state.sort);
-        av = a.values[i];
-        bv = b.values[i];
-      }
-      return (state.desc ? -1 : 1) * (av - bv) || a.name.localeCompare(b.name);
-    });
-  }
-
   function pngSVG() {
     const source = $("chart").querySelector("svg");
     if (!source) return null;
@@ -525,6 +519,7 @@ export function mountDashboard(host, DATA) {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width + 64}" height="${height + 152}" viewBox="0 0 ${width + 64} ${height + 152}" font-family="Arial, sans-serif" fill="#172b44"><rect width="100%" height="100%" fill="white"/><text x="32" y="28" font-size="12" fill="#586a80">${esc(months[a] + "–" + months[b])} · ${state.level === "groups" ? "Category groups" : "Categories"} · ${state.display === "percent" ? "% of year total" : DATA.currency}</text><text x="32" y="48" font-size="11" fill="#586a80">${esc([state.display === "percent" ? (baselineIndex() >= 0 ? "Year totals: " + years[baselineIndex()] + " = 100%" : "No complete baseline year") : "", shown.some((y) => DATA.partialYears.includes(y)) ? "*Current year: partial data" : ""].filter(Boolean).join(" · "))}</text>${headings}<g transform="translate(32 120)">${copy.innerHTML}</g></svg>`;
   }
   async function exportPNG() {
+    const task = ++exportTask;
     const svg = pngSVG();
     if (!svg) return;
     const button = $("export-png"),
@@ -547,6 +542,7 @@ export function mountDashboard(host, DATA) {
           reject(new Error("Could not render the chart image."));
         image.src = url;
       });
+      if (lifecycle.signal.aborted || task !== exportTask) return;
       const scale = Math.min(
           2,
           16384 / Math.max(image.width, image.height),
@@ -568,6 +564,7 @@ export function mountDashboard(host, DATA) {
           "image/png",
         ),
       );
+      if (lifecycle.signal.aborted || task !== exportTask) return;
       pngUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = pngUrl;
@@ -576,13 +573,16 @@ export function mountDashboard(host, DATA) {
       link.click();
       link.remove();
     } catch (error) {
+      if (lifecycle.signal.aborted || task !== exportTask) return;
       status.textContent = error.message;
       status.hidden = false;
     } finally {
       URL.revokeObjectURL(url);
       if (pngUrl) setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
-      button.textContent = "Export PNG";
-      button.disabled = !$("chart").querySelector("svg");
+      if (!lifecycle.signal.aborted && task === exportTask) {
+        button.textContent = "Export PNG";
+        button.disabled = !$("chart").querySelector("svg");
+      }
     }
   }
   function exportCSV() {
@@ -609,9 +609,9 @@ export function mountDashboard(host, DATA) {
             : [c.label + " " + DATA.currency, c.label + " %"],
         ),
       ],
-      ...sorted(items).map((r) => [
-        clean(r.group),
-        clean(r.name),
+      ...items.map((r) => [
+        csvLabel(clean(r.group)),
+        csvLabel(clean(r.name)),
         months[a] + "–" + months[b],
         ...shown.map((y) => {
           const i = years.indexOf(y);
@@ -712,10 +712,8 @@ export function mountDashboard(host, DATA) {
   $("reset").onclick = () => {
     state = {
       level: "groups",
-      display: "amounts",
+      display: state.display,
       selected: new Set(records.map((r) => r.id)),
-      sort: String(years.at(-1)),
-      desc: true,
       shownYears: new Set(years),
     };
     $("search").value = "";
@@ -758,13 +756,19 @@ export function mountDashboard(host, DATA) {
       const width = Math.round(entries[0].contentRect.width);
       if (width !== lastWidth) {
         lastWidth = width;
-        renderChart(displayItems());
+        render();
       }
     });
     observer.observe($("chart-scroll"));
   }
-  buildFilters();
-  render();
+  try {
+    buildFilters();
+    render();
+  } catch (error) {
+    lifecycle.abort();
+    observer?.disconnect();
+    throw error;
+  }
 
   return () => {
     lifecycle.abort();

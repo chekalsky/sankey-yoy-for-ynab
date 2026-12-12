@@ -1,8 +1,11 @@
 export class ApiError extends Error {
-  constructor(public status: number) {
+  constructor(
+    public status: number,
+    public retryAt = Date.now() + 60 * 60 * 1000,
+  ) {
     super(
       status === 429
-        ? "YNAB request limit reached. Wait for the rolling hourly limit, then resume."
+        ? `YNAB request limit reached. Resume after ${new Date(retryAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. Loaded months are saved in this tab.`
         : status === 401
           ? "Your YNAB connection expired. Reconnect to continue."
           : "YNAB could not complete this request. Retry to load missing months.",
@@ -16,12 +19,28 @@ export async function get<T>(
 ): Promise<T> {
   const response = await fetch("https://api.ynab.com/v1" + path, {
     signal,
-    headers: { Authorization: "Bearer " + token },
+    method: "GET",
+    headers: { Authorization: "Bearer " + token, Accept: "application/json" },
+    redirect: "error",
     cache: "no-store",
     credentials: "omit",
     referrerPolicy: "no-referrer",
   });
-  if (!response.ok) throw new ApiError(response.status);
+  if (!response.ok) {
+    const retry = response.headers.get("Retry-After");
+    const retryAt =
+      retry && /^\d+$/.test(retry)
+        ? Date.now() + Number(retry) * 1000
+        : retry
+          ? Date.parse(retry)
+          : NaN;
+    throw new ApiError(
+      response.status,
+      Number.isFinite(retryAt) && retryAt > Date.now()
+        ? retryAt
+        : Date.now() + 60 * 60 * 1000,
+    );
+  }
   const body = await response.json();
   if (!body?.data || typeof body.data !== "object")
     throw new Error("YNAB returned an invalid response.");

@@ -1,25 +1,143 @@
 # Sankey YoY for YNAB
 
-Compare category spending across calendar years using read-only YNAB OAuth. All financial processing happens in the browser. Financial summaries live in memory only. Tokens use tab-scoped sessionStorage and expire within two hours.
+Compare your YNAB spending across years in a Sankey chart. Follow a category from one year to the next, narrow the view to the things you care about, and export the comparison.
 
-## Local development
+**[Try the app](https://sankey-yoy-for-ynab.chekalsky.com/) · [Privacy](https://sankey-yoy-for-ynab.chekalsky.com/privacy/) · [Report a problem](https://github.com/chekalsky/sankey-yoy-for-ynab/issues)**
 
-Use Node 22 or newer, run `npm ci`, copy `public/config.example.json` to `public/config.json`, add the public OAuth Client ID, then run `npm run dev`. Register `http://localhost:5173/` and `https://sankey-yoy-for-ynab.chekalsky.com/` as exact OAuth redirect URLs and enable default plan selection. Register `/privacy` as the privacy URL. Keep the client secret out of this project.
+## What you can do
 
-`npm test` covers calendar boundaries, monthly amounts, request resumption and OAuth state handling. `npm run build` type-checks and builds the static site.
+- Compare selected calendar years, using category groups or individual categories.
+- Search, include or exclude categories, and quickly exclude savings.
+- Keep YNAB’s category order, names and emojis.
+- Switch between amounts and percentages. Your view is remembered within the same authorized tab.
+- Inspect values with mouse or keyboard tooltips, and download CSV or PNG files.
 
-## Data and display
+The app connects to YNAB with read-only OAuth access. Your browser calculates the comparison and creates downloads locally.
 
-One plan at a time. Full past January–December years are selected. The current year becomes eligible in December and remains marked partial. Hidden categories with historical activity are included. Internal and credit-card payment bookkeeping is excluded. Refunds reduce net spending. Negative net spending remains in totals and CSV but has no positive ribbon width.
+YNAB limits new OAuth apps to 25 token grants for people other than the owner until it approves broader availability. If you hit the hosted app’s connection limit, you can run a local copy with your own OAuth client. [YNAB’s Restricted Mode explanation](https://api.ynab.com/#oauth-restricted-mode).
 
-Category percentages are each category’s share of the selected spending for that year. Annual-total percentages use the first displayed complete year as 100%. Percentage downloads contain only percentages, with currency amounts embedded in names redacted. Amounts mode follows the plan currency. All downloads are generated locally.
+## Set it up on your computer
 
-## Release
+You’ll need [Git](https://git-scm.com/downloads), [Node.js](https://nodejs.org/en/download) **22.12 or newer** with npm, and a YNAB account. The project’s `.nvmrc` selects Node 22.
 
-Create a Cloudflare Pages project named `sankey-yoy-for-ynab` and attach the custom domain. Configure repository secrets `YNAB_CLIENT_ID`, `CLOUDFLARE_API_TOKEN`, and `CLOUDFLARE_ACCOUNT_ID`. Pushing main runs tests and deploys `dist` through GitHub Actions. Use HTTPS. Static response headers restrict connections to this origin and YNAB, and permit local blob images for PNG generation.
+### 1. Download and install
 
-Before broad rollout, verify owner OAuth on the production domain, compare annual category totals with an owner-supplied YNAB spending export locally, and submit the site to YNAB for removal of Restricted Mode. Keep private exports, real data, tokens, and browser profiles out of git. A code test is not a YNAB approval or a live-data reconciliation.
+Open a terminal, then run:
 
-Privacy and required attribution are available at `/privacy`. Contact https://chekalsky.com for privacy requests.
+```sh
+git clone https://github.com/chekalsky/sankey-yoy-for-ynab.git
+cd sankey-yoy-for-ynab
+npm ci
+```
 
-For browser regression checks, build first and run `node scripts/browser-fixture.mjs`. Serve `dist/` locally and open `/check.html`. It intercepts YNAB requests with fictional data, exercises category percentages, indexed totals, PNG/CSV generation, storage and disconnect behavior, and displays a PASS or FAILED banner. Never deploy this fixture; running the build again removes it.
+### 2. Create your own YNAB OAuth app
+
+In YNAB, open **Account Settings → Developer Settings → OAuth Applications** and create an application. Use a name such as **Sankey YoY for YNAB (local)**.
+
+Set these options:
+
+| Setting | Value |
+| --- | --- |
+| Redirect URI | `http://localhost:5173/` |
+| Default plan selection | Enabled |
+| Privacy policy URL, if requested | `https://sankey-yoy-for-ynab.chekalsky.com/privacy/` |
+
+Use the project’s website or repository URL for its homepage. The localhost redirect above is all you need for this local copy. Keep the trailing slash.
+
+Copy the **Client ID** from YNAB. This browser app uses the public Client ID; keep the Client Secret out of the project.
+
+[YNAB’s OAuth setup documentation](https://api.ynab.com/#oauth-applications).
+
+### 3. Add the Client ID
+
+Create a file named `config.json` inside the project’s `public` folder. Paste this and replace the example value with your Client ID:
+
+```json
+{
+  "clientId": "YOUR_PUBLIC_YNAB_CLIENT_ID"
+}
+```
+
+`public/config.example.json` contains the same template. Your local `public/config.json` is ignored by Git.
+
+### 4. Start the app
+
+```sh
+npm run dev -- --port 5173 --strictPort
+```
+
+Open **[http://localhost:5173/](http://localhost:5173/)**. Click **Connect to YNAB**, review the authorization on YNAB’s website, and choose your default plan.
+
+Keep the terminal running while you use the app. Press **Ctrl+C** there when you’re finished.
+
+If port 5173 is occupied, stop the other server before retrying. If YNAB rejects the redirect, check that you opened `localhost:5173` and registered that exact address with its trailing slash. `127.0.0.1`, another port, and HTTPS are different callback addresses.
+
+## Privacy
+
+### What the app accesses
+
+YNAB’s authorization can cover all your plans. The app loads **one selected plan at a time**, requesting plan summaries, categories, monthly category activity and currency settings. It does not request the transaction register or write changes to YNAB.
+
+Monthly API responses contain some extra fields. The app discards unused notes, balances, assigned amounts, goals and account details instead of retaining them.
+
+Your browser talks directly to `api.ynab.com`. Financial data and access tokens are not uploaded to the app’s host. The app includes no analytics, advertising, tracking pixels or remote error reporting, and its assets are served locally with the app.
+
+### What stays in your browser
+
+The access token, a minimal spending cache, and view preferences use this tab’s `sessionStorage`. They are bound to the current authorization and expire within two hours. Financial summaries are not written to `localStorage` or a server database.
+
+Reloading a complete cached view makes no YNAB requests. Switching plans clears the previous plan’s summaries. Closing a tab normally ends its session, although browser session restore can retain tab storage; expired authorizations are rejected when the app opens again.
+
+Cache contents rely on your browser and device protections; the app does not add its own encryption. If cache writes fail, the app uses memory and tells you that reload caching is unavailable.
+
+Use **Disconnect and clear data** to remove the app’s token, cache and preferences from this tab. To revoke the authorization itself, use **YNAB Account Settings → Authorized Applications**. Downloaded files remain on your computer until you delete them.
+
+### Hosted version and shared exports
+
+Cloudflare serves the hosted app and receives ordinary website request metadata. It currently also adds browser network-error reporting headers; those connectivity reports can include request URLs and timings. This is separate from application analytics. A local copy is served from your computer and still connects to YNAB for authorization and data.
+
+Percentage mode hides calculated money amounts and redacts recognizable currency-labelled amounts in names. **Plan and category names remain visible**, and numbers without a currency label may remain. Review an export before sharing it.
+
+The full [privacy policy](https://sankey-yoy-for-ynab.chekalsky.com/privacy/) covers retention and deletion. The [privacy and UX review](docs/privacy-and-ux-review.md) explains the implementation decisions.
+
+## How it works
+
+After authorization, the app reads the plan’s category list and month index, fetches monthly category activity, and adds it up locally. Categories are matched by YNAB ID, so a rename does not split their history. Refunds reduce net spending. Hidden categories with spending history remain included; internal and credit-card payment bookkeeping is excluded.
+
+Full past January–December years are selected by default. An incomplete starting year is excluded. The current year becomes available in December and is marked **Partial year**. All comparisons use January–December without extrapolating unfinished data.
+
+The two percentage calculations serve different purposes:
+
+- **Category and group values:** their share of that year’s selected spending. Rent at 20% means it accounts for 20% of the spending currently included for that year.
+- **Annual totals:** the first displayed complete year is 100%. A later total of 120% means selected spending is 20% above that baseline.
+
+Change figures compare with the previous displayed year. Undefined percentages show a dash. Negative net spending remains in totals and CSV, but has no positive ribbon width. Amounts use the plan’s currency.
+
+### Loading and YNAB’s request limit
+
+A first load needs one request per eligible month, plus a few setup requests. Months load two at a time and are saved as they finish.
+
+| Action | YNAB requests |
+| --- | --- |
+| Reload a complete cached view in the same tab | 0 |
+| Change years, categories, or display mode; export a file | 0 |
+| Refresh an unchanged plan | 1 |
+| Resume an interrupted load | Missing months only |
+
+If Refresh detects a changed plan, it reloads monthly summaries so historical edits and recategorization are included. Equal year totals alone cannot identify those changes. During a failed refresh, the last complete chart stays available and is labelled as saved data.
+
+YNAB allows **200 requests per access token per rolling hour**. The app saves completed months and pauses on a rate-limit response so you can resume later. [YNAB rate limits](https://api.ynab.com/#rate-limiting).
+
+## Development and feedback
+
+Built with React, TypeScript and Vite. Run `npm test` for automated checks and `npm run build` for a production build.
+
+See the [development guide](docs/development.md) for browser fixtures and deployment. If something breaks, [open an issue](https://github.com/chekalsky/sankey-yoy-for-ynab/issues) with your browser, the steps and the error message. Use fictional examples or redact financial details; keep tokens and private exports out of issues.
+
+## License and attribution
+
+Source available under the [PolyForm Noncommercial License 1.0.0](LICENSE). For commercial licensing or privacy questions, [contact Ilya Chekalsky](https://chekalsky.com).
+
+We are not affiliated, associated, or in any way officially connected with YNAB or any of its subsidiaries or affiliates. The official YNAB website can be found at [https://www.ynab.com](https://www.ynab.com).
+
+The names YNAB and You Need A Budget, as well as related names, tradenames, marks, trademarks, emblems, and images are registered trademarks of YNAB.
