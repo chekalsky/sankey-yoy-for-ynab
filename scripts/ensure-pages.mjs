@@ -33,7 +33,7 @@ if (!bindings.some(binding => binding.name === domain)) {
 }
 
 const zoneResponse = await api('/zones?name=chekalsky.com');
-if (!zoneResponse.ok) {
+if (!zoneResponse.ok || zoneResponse.result.length === 0) {
   console.log('::warning::Pages is configured. DNS access is unavailable to this token. Create a CNAME for ' + domain + ' pointing to ' + project + '.pages.dev in the existing Cloudflare zone.');
   process.exit(0);
 }
