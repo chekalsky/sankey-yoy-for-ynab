@@ -12,7 +12,7 @@ npm test
 npm run build
 ```
 
-The tests cover calendar boundaries, activity/refunds, request resumption and caching, plan isolation, OAuth state and expiry, consent versions, storage failures, percentage privacy, view restoration and CSV label safety. The build also type-checks the app and creates a real static `/privacy/` route.
+The tests cover calendar boundaries, activity/refunds, request resumption and caching, plan isolation, OAuth state and expiry, consent versions, storage failures, percentage privacy, view restoration and CSV label safety. The build also type-checks the app and creates a real static `/privacy` route.
 
 ## Browser fixtures
 

@@ -2,7 +2,7 @@
 
 Compare your YNAB spending across years in a Sankey chart. Follow a category from one year to the next, narrow the view to the things you care about, and export the comparison.
 
-**[Try the app](https://sankey-yoy-for-ynab.chekalsky.com/) · [Privacy](https://sankey-yoy-for-ynab.chekalsky.com/privacy/) · [Report a problem](https://github.com/chekalsky/sankey-yoy-for-ynab/issues)**
+**[Try the app](https://sankey-yoy-for-ynab.chekalsky.com/) · [Privacy](https://sankey-yoy-for-ynab.chekalsky.com/privacy) · [Report a problem](https://github.com/chekalsky/sankey-yoy-for-ynab/issues)**
 
 ## What you can do
 
@@ -40,7 +40,7 @@ Set these options:
 | --- | --- |
 | Redirect URI | `http://localhost:5173/` |
 | Default plan selection | Enabled |
-| Privacy policy URL, if requested | `https://sankey-yoy-for-ynab.chekalsky.com/privacy/` |
+| Privacy policy URL, if requested | `https://sankey-yoy-for-ynab.chekalsky.com/privacy` |
 
 Use the project’s website or repository URL for its homepage. The localhost redirect above is all you need for this local copy. Keep the trailing slash.
 
@@ -98,7 +98,7 @@ Cloudflare serves the hosted app and receives ordinary website request metadata.
 
 Percentage mode hides calculated money amounts and redacts recognizable currency-labelled amounts in names. **Plan and category names remain visible**, and numbers without a currency label may remain. Review an export before sharing it.
 
-The full [privacy policy](https://sankey-yoy-for-ynab.chekalsky.com/privacy/) covers retention and deletion. The [privacy and UX review](docs/privacy-and-ux-review.md) explains the implementation decisions.
+The full [privacy policy](https://sankey-yoy-for-ynab.chekalsky.com/privacy) covers retention and deletion. The [privacy and UX review](docs/privacy-and-ux-review.md) explains the implementation decisions.
 
 ## How it works
 

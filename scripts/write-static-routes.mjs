@@ -1,5 +1,4 @@
-import { mkdirSync, copyFileSync } from 'node:fs';
+import { copyFileSync } from 'node:fs';
 
-// A real directory keeps Cloudflare's canonical redirects on /privacy/.
-mkdirSync('dist/privacy', { recursive: true });
-copyFileSync('dist/index.html', 'dist/privacy/index.html');
+// Cloudflare serves standalone HTML files at extensionless URLs without a slash.
+copyFileSync('dist/index.html', 'dist/privacy.html');
