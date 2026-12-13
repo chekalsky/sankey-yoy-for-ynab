@@ -6,8 +6,6 @@ import {
   clearSession,
   readToken,
   type Token,
-  acceptsPrivacy,
-  acceptPrivacy,
 } from "./auth";
 import { ApiError } from "./api";
 import { type Plan, type ChartData } from "./data";
@@ -274,7 +272,7 @@ function App() {
     return () => clearTimeout(timer);
   }, [rateLimitUntil]);
   useEffect(() => {
-    if (!token || !acceptsPrivacy(token) || privacyRoute) return;
+    if (!token || privacyRoute) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
@@ -320,7 +318,6 @@ function App() {
   useEffect(() => {
     if (
       !token ||
-      !acceptsPrivacy(token) ||
       !planId ||
       !session.current ||
       privacyRoute
@@ -359,35 +356,6 @@ function App() {
     return () => controller.abort();
   }, [token, planId, retry]);
   if (privacyRoute) return <Privacy />;
-  if (token && !acceptsPrivacy(token))
-    return (
-      <>
-        <main className="document privacy-update">
-          <a href="/">Sankey YoY for YNAB</a>
-          <h1>Keep comparisons in this tab.</h1>
-          <p>
-            The updated app can reuse your summaries when you reload. The cache
-            and view settings stay in this tab until authorization expires, you
-            disconnect, or the tab session ends. Nothing is sent to our server.
-          </p>
-          <p>
-            <a href="/privacy">Read the updated privacy policy</a> before
-            continuing. We won’t request or display your YNAB data until you
-            continue.
-          </p>
-          <div className="recovery-actions">
-            <button
-              className="primary"
-              onClick={() => setToken(acceptPrivacy(token))}
-            >
-              Continue with tab cache
-            </button>
-            <button onClick={disconnect}>Disconnect and clear data</button>
-          </div>
-        </main>
-        <Footer />
-      </>
-    );
   if (!token)
     return (
       <>

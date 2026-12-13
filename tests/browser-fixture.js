@@ -61,9 +61,6 @@
       JSON.stringify({
         accessToken: "fictional-test-token",
         expiresAt: Date.now() + 7200000,
-        privacyVersion: params.has("renew-consent")
-          ? undefined
-          : "2026-12-12-tab-cache",
       }),
     );
   const categories = [
@@ -176,7 +173,6 @@
     });
   };
   let tries = 0;
-  let consentChecked = false;
   let initialRetryRequests = null;
   const poll = setInterval(async () => {
     if (params.has("render-error")) {
@@ -196,23 +192,6 @@
           "<p>FAILED render recovery remained blank</p>",
         );
       }
-      return;
-    }
-    if (document.querySelector(".privacy-update")) {
-      if (requests.some((request) => request.url.includes("api.ynab.com")))
-        throw Error("Data requested before privacy consent");
-      consentChecked = true;
-      if (params.has("preview")) {
-        clearInterval(poll);
-        document.body.insertAdjacentHTML(
-          "afterbegin",
-          '<p style="padding:16px;background:#dff4e7">PASS renewed consent blocks YNAB requests</p>',
-        );
-        return;
-      }
-      [...document.querySelectorAll("button")]
-        .find((button) => button.textContent === "Continue with tab cache")
-        .click();
       return;
     }
     if (
@@ -237,7 +216,7 @@
       return;
     }
     clearInterval(poll);
-    let count = consentChecked ? 1 : 0;
+    let count = 0;
     const check = (ok, message) => {
       if (!ok) throw Error(message);
       count++;

@@ -3,25 +3,11 @@ import { clearAppStorage, tabStorage } from "./browser-storage";
 const PREFIX = "sankey-yoy.";
 const TOKEN = PREFIX + "token";
 const STATE = PREFIX + "state";
-export const PRIVACY_VERSION = "2026-12-12-tab-cache";
 export type Token = {
   accessToken: string;
   expiresAt: number;
-  privacyVersion?: string;
 };
 export const clearSession = clearAppStorage;
-export const acceptsPrivacy = (token: Token) =>
-  token.privacyVersion === PRIVACY_VERSION;
-
-export function acceptPrivacy(token: Token): Token {
-  const accepted = { ...token, privacyVersion: PRIVACY_VERSION };
-  try {
-    tabStorage()?.setItem(TOKEN, JSON.stringify(accepted));
-  } catch {
-    // Consent still applies in memory; blocked writes are retried next session.
-  }
-  return accepted;
-}
 
 export function readToken(): Token | null {
   try {
@@ -52,7 +38,6 @@ export function authorize(clientId: string) {
     JSON.stringify({
       value: state,
       created: Date.now(),
-      privacyVersion: PRIVACY_VERSION,
     }),
   );
   const url = new URL("https://app.ynab.com/oauth/authorize");
@@ -105,7 +90,6 @@ export function captureCallback(): string | null {
       JSON.stringify({
         accessToken,
         expiresAt: Date.now() + seconds * 1000,
-        privacyVersion: expected.privacyVersion,
       }),
     );
   } catch {

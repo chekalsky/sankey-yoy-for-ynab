@@ -5,10 +5,7 @@ import {
   readToken,
   clearSession,
   captureCallback,
-  acceptsPrivacy,
-  acceptPrivacy,
   authorize,
-  PRIVACY_VERSION,
 } from "./auth";
 import { canSaveSession } from "./browser-storage";
 import { TabCache } from "./session-cache";
@@ -104,7 +101,7 @@ describe("private view preferences", () => {
     ).not.toThrow();
   });
 });
-describe("storage and consent boundaries", () => {
+describe("storage and OAuth boundaries", () => {
   let storage: Storage;
   beforeEach(() => {
     storage = memoryStorage();
@@ -132,23 +129,19 @@ describe("storage and consent boundaries", () => {
     expect(cache.read("sample")).toBe(1);
     expect(cache.available).toBe(false);
   });
-  it("requires renewed privacy consent for an existing authorization", () => {
+  it("restores a valid connection without migration metadata", () => {
     const token = { accessToken: "fictional", expiresAt: Date.now() + 7200000 };
-    expect(acceptsPrivacy(token)).toBe(false);
-    expect(storage.getItem("sankey-yoy.token")).toBe(null);
-    const accepted = acceptPrivacy(token);
-    expect(acceptsPrivacy(accepted)).toBe(true);
-    expect(
-      JSON.parse(storage.getItem("sankey-yoy.token")!).privacyVersion,
-    ).toBe(PRIVACY_VERSION);
+    storage.setItem("sankey-yoy.token", JSON.stringify(token));
+    expect(readToken()).toEqual(token);
   });
-  it("records the disclosed privacy version on a new OAuth connection", () => {
+  it("completes a read-only OAuth connection with single-use state", () => {
     authorize("fictional-public-client");
+    const url = new URL(vi.mocked(location.assign).mock.calls[0][0]);
+    expect(url.searchParams.get("scope")).toBe("read-only");
     const state = JSON.parse(storage.getItem("sankey-yoy.state")!);
-    expect(state.privacyVersion).toBe(PRIVACY_VERSION);
     location.hash = `#access_token=fictional&token_type=bearer&expires_in=7200&state=${state.value}`;
     expect(captureCallback()).toBe(null);
-    expect(acceptsPrivacy(readToken()!)).toBe(true);
+    expect(readToken()?.accessToken).toBe("fictional");
     expect(storage.getItem("sankey-yoy.state")).toBe(null);
   });
   it.each([undefined, Date.now() + 60000, Date.now() - 700000])(

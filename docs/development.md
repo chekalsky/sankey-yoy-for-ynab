@@ -12,7 +12,7 @@ npm test
 npm run build
 ```
 
-The tests cover calendar boundaries, activity/refunds, request resumption and caching, plan isolation, OAuth state and expiry, consent versions, storage failures, percentage privacy, view restoration and CSV label safety. The build also type-checks the app and creates a real static `/privacy` route.
+The tests cover calendar boundaries, activity/refunds, request resumption and caching, plan isolation, OAuth state and expiry, storage failures, percentage privacy, view restoration and CSV label safety. The build also type-checks the app and creates a real static `/privacy` route.
 
 ## Browser fixtures
 
@@ -34,7 +34,6 @@ Open the address printed by Vite, with one of these paths:
 | `/reload-check.html?currency=JPY` | Non-EUR formatting and accessible chart currency |
 | `/check.html?preview` | Keep the fictional dashboard visible for layout inspection |
 | `/check.html?blocked-storage` | Storage denial recovery without financial requests |
-| `/check.html?renew-consent&preview` | Privacy-update gate before any financial requests |
 | `/check.html?render-error` | Safe recovery from an unexpected render error |
 
 The fixture intercepts API calls with fictional data and displays a PASS or FAILED banner. Never deploy the generated fixture pages. Run `npm run build` again to remove them from `dist`.

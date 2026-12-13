@@ -4,4 +4,4 @@
 .cache-status{margin:0;padding:12px 24px;color:#586a80;font-size:.8rem;border-bottom:1px solid #e4e9ef}
 @media(max-width:600px){.cache-status{padding:10px 16px}}
 
-.brand{font-weight:600;text-decoration:none}.recovery-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:24px}.recovery-actions button,.recovery-actions a{min-height:44px}.recovery-actions a{display:inline-flex;align-items:center}.privacy-update,.recovery{max-width:760px}.app-nav label{min-width:0}.app-nav select{max-width:min(250px,70vw)}.loading p,.message,.document p{overflow-wrap:anywhere}
+.brand{font-weight:600;text-decoration:none}.recovery-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:24px}.recovery-actions button,.recovery-actions a{min-height:44px}.recovery-actions a{display:inline-flex;align-items:center}.recovery{max-width:760px}.app-nav label{min-width:0}.app-nav select{max-width:min(250px,70vw)}.loading p,.message,.document p{overflow-wrap:anywhere}
