@@ -457,22 +457,28 @@
         );
       };
       checkSummaries();
+      const waitForLayout = async (ready) => {
+        const deadline = performance.now() + 3000;
+        while (!ready()) {
+          if (performance.now() >= deadline) return false;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        return true;
+      };
       const originalColumns = $("cards").style.gridTemplateColumns;
       const originalWidth = $("chart-scroll").clientWidth;
       $("chart-scroll").style.width = "180px";
-      await new Promise((resolve) => setTimeout(resolve, 100));
       check(
-        $("cards").style.gridTemplateColumns ===
+        await waitForLayout(() => $("cards").style.gridTemplateColumns ===
           "repeat(1, minmax(0px, 1fr))" ||
-          $("cards").style.gridTemplateColumns === "repeat(1, minmax(0, 1fr))",
+          $("cards").style.gridTemplateColumns === "repeat(1, minmax(0, 1fr))"),
         "Resizing recomputes summary columns",
       );
       checkSummaries();
       $("chart-scroll").style.width = "";
-      await new Promise((resolve) => setTimeout(resolve, 100));
       check(
-        $("chart-scroll").clientWidth === originalWidth &&
-          $("cards").style.gridTemplateColumns === originalColumns,
+        await waitForLayout(() => $("chart-scroll").clientWidth === originalWidth &&
+          $("cards").style.gridTemplateColumns === originalColumns),
         "Resizing restores the available layout",
       );
       check(

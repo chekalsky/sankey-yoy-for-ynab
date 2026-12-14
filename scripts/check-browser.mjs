@@ -129,5 +129,6 @@ try {
     clearTimeout(killTimer);
   }
   if (server) await new Promise((resolve) => server.httpServer.close(resolve));
-  rmSync(temporary, { recursive: true, force: true });
+  // Chrome helpers can finish writing after the parent process exits.
+  rmSync(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
