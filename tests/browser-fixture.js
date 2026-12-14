@@ -1,5 +1,46 @@
 (() => {
   const params = new URLSearchParams(location.search);
+  if (location.pathname.endsWith("/preview.html")) {
+    params.set("preview", "");
+    params.set("comparison", "");
+  }
+  const RealDate = Date;
+  let started = RealDate.now();
+  try {
+    const saved = Number(sessionStorage.getItem("fictional.clock-start"));
+    if (Number.isFinite(saved) && saved > 0) started = saved;
+    else sessionStorage.setItem("fictional.clock-start", String(started));
+  } catch {
+    // The blocked-storage fixture still needs a working clock.
+  }
+  const fixtureTime = RealDate.UTC(2026, 11, 13, 12);
+  window.Date = class extends RealDate {
+    constructor(...args) {
+      super(...(args.length ? args : [fixtureTime + RealDate.now() - started]));
+    }
+    static now() {
+      return fixtureTime + RealDate.now() - started;
+    }
+  };
+  const fail = (message) => {
+    document.documentElement.dataset.checkError = "FAILED " + message;
+  };
+  window.addEventListener("error", (event) => {
+    if (params.has("render-error") && event.message?.includes("Fictional render failure")) return;
+    fail(event.message || "A browser resource did not load");
+  });
+  window.addEventListener("unhandledrejection", (event) =>
+    fail(event.reason?.message || "Unhandled browser rejection"),
+  );
+  if (params.has("runner-failure")) throw Error("Fictional uncaught error");
+  if (params.has("render-error")) {
+    // Fail during mount even when the default percentage view never formats money.
+    Intl.Segmenter = class {
+      constructor() {
+        throw Error("Fictional render failure");
+      }
+    };
+  }
   const livingName = "🏡 Living | €777.77";
   const currency = params.get("currency") || "EUR";
   if (params.has("blocked-storage")) {
@@ -92,6 +133,10 @@
       hidden: false,
     },
   ];
+  if (params.has("comparison")) categories.push({
+    id: "refund", name: "Refund | €100", category_group_id: "adventures",
+    activity: 100000, internal: false, deleted: false, hidden: true,
+  });
   let failNextCheck =
     params.has("initial-failure") &&
     !sessionStorage.getItem("fictional.reload-check");
@@ -110,7 +155,7 @@
       last_month: "2026-12-01",
       last_modified_on: "2026-12-01T10:00:00Z",
       currency_format: {
-        iso_code: params.has("render-error") ? "invalid-private-value" : currency,
+        iso_code: currency,
         decimal_digits: 2,
       },
     };
@@ -163,7 +208,9 @@
           month,
           categories: [...categories]
             .reverse()
-            .map((c) => ({ ...c, activity: c.activity * factor })),
+            .map((c) => ({ ...c, activity: params.has("comparison")
+              ? (month.startsWith("2026") ? { home: -1600000, food: -1800000, travel: -100000, refund: 200000 }[c.id] : c.activity)
+              : c.activity * factor })),
         },
       };
     } else throw Error("Unexpected endpoint " + url);
@@ -223,6 +270,78 @@
     };
     try {
       const $ = (id) => document.getElementById(id);
+      const selectedYears = () => [...document.querySelectorAll("[data-year]")].filter((input) => input.checked);
+      if (params.has("comparison")) {
+        const rows = () => [...$("comparison-rows").rows];
+        const names = () => rows().map((row) => row.querySelector("th").childNodes[0].textContent);
+        const choose = (id, value) => {
+          $(id).value = String(value);
+          $(id).dispatchEvent(new Event("change", { bubbles: true }));
+        };
+        const apiCalls = requests.length;
+        check(document.querySelector("a").classList.contains("skip"), "Keyboard navigation reaches the comparison skip link first");
+        check($("comparison-from").value === "2025" && $("comparison-to").value === "2026", "Comparison defaults to the last displayed pair");
+        check(!$("comparison-warning").hidden, "Partial comparisons are labelled");
+        $("categories").click();
+        check(names().join("|") === "🏡 Home|✈️ Travel|🍎 Food|Refund", "Table always ranks absolute share changes and keeps money hidden");
+        check(!$("comparison-order") && !document.querySelector(".changes-overview") && !$("comparison-note"), "The table has no order selector or separate changes summary");
+        check($("comparison-totals").getBoundingClientRect().bottom <= document.querySelector(".comparison-scroll").getBoundingClientRect().bottom + 1, "The comparison total is not clipped by its container");
+        check(rows()[0].cells[3].textContent === "+19.1 pp", "Share changes use percentage points");
+        check(rows()[1].cells[3].textContent === "-11.7 pp", "Large decreases rank ahead of smaller share changes");
+        check($("comparison-totals").rows[0].cells[3].textContent.includes("-2.9%"), "Table totals distinguish overall growth from share changes");
+        $("amounts").click();
+        check(rows()[0].cells[1].textContent === "€12,000.00" && rows()[0].cells[2].textContent === "€19,200.00", "Table uses the same annual amounts as the chart");
+        check(rows()[0].cells[3].textContent.startsWith("+€7,200.00"), "Table computes the money difference");
+        check(rows()[3].cells[2].textContent === "-€2,400.00", "Refund-only categories remain visible in the table");
+        check(![...$("chart").querySelectorAll(".node")].some((node) => node.getAttribute("aria-label").startsWith("Refund")), "Refund-only categories do not get positive ribbons");
+        const chartOrder = [...$("chart").querySelectorAll(".node")].map((node) => node.getAttribute("aria-label")).join("|");
+        check(names().join("|") === "🏡 Home|✈️ Travel|🍎 Food | €400|Refund | €100", "Table always ranks absolute money changes");
+        $("download").click();
+        const exported = await csv.text();
+        check(exported.indexOf("🏡 Home") < exported.indexOf("🍎 Food") && exported.indexOf("🍎 Food") < exported.indexOf("✈️ Travel"), "Table sorting preserves YNAB CSV order");
+        choose("comparison-from", 2023);
+        choose("comparison-to", 2025);
+        check(rows().every((row) => row.cells[3].firstChild.textContent === "€0.00") && names().join("|") === "🏡 Home|🍎 Food | €400|✈️ Travel|Refund | €100", "Equal changes show zero and keep YNAB order for ties");
+        check([...$("chart").querySelectorAll(".node")].map((node) => node.getAttribute("aria-label")).join("|") === chartOrder, "Changing the table pair preserves chart values and order");
+        choose("comparison-from", 2024);
+        choose("comparison-to", 2026);
+        check($("comparison-period").textContent.includes("2 years"), "Nonconsecutive comparisons show their span");
+        $("none").click();
+        $("percent").click();
+        check(rows().length === 0 && $("comparison-totals").textContent === "", "Empty filters clear table values instead of reporting zero spending");
+        check(!/\p{Sc}|\bEUR\b/u.test(document.querySelector(".comparison-panel").innerHTML), "Hidden comparison content cannot retain money after mode changes");
+        document.querySelector('[data-category="3"]').click();
+        check(rows().length === 1 && rows()[0].cells[1].textContent === "—" && rows()[0].cells[2].textContent === "—", "Refund-only totals do not invent category shares");
+        check(rows()[0].cells[3].textContent === "—" && !/NaN|Infinity/.test(document.querySelector(".comparison-panel").textContent), "Non-positive totals do not invent share changes");
+        $("all").click();
+        choose("comparison-from", 2025);
+        choose("comparison-to", 2026);
+        check(!/\p{Sc}|\bEUR\b/u.test(document.querySelector(".comparison-panel").innerHTML), "All comparison names, values and accessible text keep money hidden");
+        check(rows()[3].cells[0].textContent.includes("Refund") || names().includes("Refund"), "Refund shares remain represented");
+        $("download").click();
+        check(!(await csv.text()).includes("€"), "Percentage CSV remains money-hidden");
+        for (const input of document.querySelectorAll("[data-year]"))
+          if (input.checked && input.dataset.year !== "2025") input.click();
+        check($("comparison-empty").textContent.includes("at least two years") && rows().length === 0, "A single year asks for another selection");
+        $("reset").click();
+        check($("comparison-from").value === "2025" && $("comparison-to").value === "2026", "Reset restores the default comparison pair");
+        $("categories").click();
+        check(names().join("|") === "🏡 Home|✈️ Travel|🍎 Food|Refund", "Reset keeps the table sorted by largest changes");
+        check(requests.length === apiCalls, "Table controls use no new YNAB requests");
+        check(document.documentElement.scrollWidth <= innerWidth + 1, "Comparison does not overflow the viewport");
+        if (!params.has("preview")) {
+          [...document.querySelectorAll("button")].find((button) => button.textContent === "Disconnect and clear data").click();
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          check(!document.querySelector(".comparison-panel"), "Disconnect removes the comparison table");
+        }
+        const banner = document.createElement("p");
+        const result = `PASS ${count} comparison assertions · Fictional data`;
+        document.documentElement.dataset.checkResult = result;
+        banner.textContent = params.has("preview") ? "Fictional data" : result;
+        banner.style.cssText = "padding:10px 24px;margin:0;background:#dff4e7;color:#172b44";
+        document.body.prepend(banner);
+        return;
+      }
       const reloaded =
         sessionStorage.getItem("fictional.reload-check") === "ready";
       if (params.has("storage-failure")) {
@@ -245,7 +364,7 @@
             "Failed preference write invalidates the old amount mode",
           );
           check(
-            document.querySelector(".cache-status").textContent.includes("View changes may not survive"),
+            [...document.querySelectorAll('[role="status"]')].some((element) => element.textContent.includes("View changes may not survive")),
             "Storage failure is shown immediately",
           );
           sessionStorage.setItem("fictional.reload-check", "ready");
@@ -275,6 +394,10 @@
         );
       if (reloaded) {
         check(
+          $("comparison-from").value === "2023" && $("comparison-to").value === "2025",
+          "Reload restores the comparison pair",
+        );
+        check(
           requests.filter((r) => r.url.startsWith("https://api.ynab.com/"))
             .length === 0,
           "Page reload uses zero YNAB requests",
@@ -288,7 +411,7 @@
           "Reload restores category view",
         );
         check(
-          $("cards").children.length === 8 &&
+          selectedYears().length === 8 && $("cards").children.length === 9 &&
             !document.querySelector('[data-year="2018"]').checked,
           "Reload restores selected years",
         );
@@ -308,6 +431,9 @@
       $("reset").click();
       $("amounts").click();
       check($("cards").children.length === 9, "All years loaded");
+      check(selectedYears().length === 9 && selectedYears().every((input) => input.closest(".year-card")?.querySelector(".amount")), "Each annual total also controls that year's visibility");
+      check(!document.querySelector("#year-options") && ![...$("cards").children].some((card) => card.textContent.includes("Jan–Dec")), "Year selection and totals share one block with a single period label");
+      check(!document.querySelector(".year-heading") || $("cards").firstElementChild.getBoundingClientRect().top !== $("cards").lastElementChild.getBoundingClientRect().top, "One-row summaries also serve as chart year headings");
       check(
         $("chart").querySelector("svg").getAttribute("aria-label").includes(`Amounts in ${currency}.`),
         "Accessible chart description uses the plan currency",
@@ -493,7 +619,9 @@
       );
       const yearInputs = [...document.querySelectorAll("[data-year]")];
       yearInputs.slice(0, -1).forEach((e) => e.click());
-      check($("cards").children.length === 1, "Single year selected");
+      check(selectedYears().length === 1 && $("cards").children.length === 9, "Single year selection keeps excluded years available");
+      check(yearInputs[0].closest(".year-card").querySelector(".delta").textContent === "Excluded" && yearInputs[0].closest(".year-card").querySelector(".amount").textContent === "—", "Excluded years do not show misleading totals");
+      check($("cards").lastElementChild.querySelector(".amount").textContent === "—" && $("baseline-note").textContent.includes("Select a complete year"), "A partial year alone does not invent an indexed baseline");
       check(
         [...$("chart").querySelectorAll(".node")]
           .map((node) => node.getAttribute("aria-label").split(",")[0])
@@ -502,14 +630,21 @@
       );
       checkSummaries();
       yearInputs.at(-1).click();
-      check($("cards").children.length === 0, "No years selected");
+      check(selectedYears().length === 0 && $("cards").children.length === 9, "Empty selection keeps all year controls available");
+      yearInputs[0].focus();
+      yearInputs[0].closest(".year-card").click();
+      check(selectedYears().length === 1 && yearInputs[0].checked && document.activeElement === yearInputs[0], "Selecting an excluded card preserves its checkbox and keyboard focus");
+      check($("cards").firstElementChild.querySelector(".amount").textContent === "100.0%" && $("cards").firstElementChild.querySelector(".delta").textContent === "Baseline", "Re-enabling a complete year restores the 100% baseline");
+      yearInputs[2].closest(".year-card").click();
+      check($("cards").children[2].querySelector(".delta").textContent.includes("vs 2018 (2 years)"), "Combined year cards compare against the previous selected year");
       $("reset").click();
-      check($("cards").children.length === 9, "Reset restores all years");
+      check(selectedYears().length === 9, "Reset restores all years");
       checkSummaries();
       if (new URLSearchParams(location.search).has("preview")) {
         const banner = document.createElement("p");
-        banner.textContent =
+        document.documentElement.dataset.checkResult =
           "PASS " + count + " browser assertions · Fictional data";
+        banner.textContent = "Fictional data";
         banner.style.cssText =
           "padding:10px 24px;margin:0;background:#dff4e7;color:#172b44";
         document.body.prepend(banner);
@@ -519,6 +654,10 @@
         $("categories").click();
         document.querySelector('[data-category="2"]').click();
         document.querySelector('[data-year="2018"]').click();
+        for (const [id, value] of [["comparison-from", "2023"], ["comparison-to", "2025"]]) {
+          $(id).value = value;
+          $(id).dispatchEvent(new Event("change", { bubbles: true }));
+        }
         sessionStorage.setItem("fictional.reload-check", "ready");
         location.reload();
         return;
@@ -555,8 +694,8 @@
       );
       check(
         document
-          .querySelector(".cache-status")
-          .textContent.includes("Showing saved data"),
+          .querySelector('[role="alert"]')
+          .textContent.includes("The last complete view is still available"),
         "Cached failure state is explicit",
       );
       check(
@@ -610,6 +749,7 @@
           !document.querySelector("#chart"),
         "Disconnect erases session and chart",
       );
+      check(document.querySelector('.connect-actions a[href="/example"]')?.textContent === "Try Demo", "The main page links to the public demo");
       sessionStorage.removeItem("fictional.reload-check");
       const banner = document.createElement("p");
       banner.textContent =

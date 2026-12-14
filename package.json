@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "node scripts/write-config.mjs && tsc --noEmit && vite build && node scripts/write-static-routes.mjs",
     "test": "vitest run",
+    "test:browser": "node scripts/check-browser.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

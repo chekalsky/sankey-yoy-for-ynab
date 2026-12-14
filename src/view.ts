@@ -5,6 +5,7 @@ export type SavedView = {
   allCategories: boolean;
   years: number[];
   availableYears: number[];
+  comparison?: { from: number; to: number };
 };
 export function restoreView(
   raw: Partial<SavedView> | null,

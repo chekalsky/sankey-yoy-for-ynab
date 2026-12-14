@@ -1,10 +1,14 @@
 import { privateLabel, csvLabel } from "./privacy";
 import { restoreView } from "./view";
+import { annualItems, categoryShare, changesBetween, spendingChange as delta } from "./comparison";
 
 export function mountDashboard(host, DATA, preferences = {}) {
   const lifecycle = new AbortController();
   let observer;
+  let resizeFrame;
   let exportTask = 0;
+  let comparisonFrom = preferences.view?.comparison?.from;
+  let comparisonTo = preferences.view?.comparison?.to;
   const document = {
     getElementById: (id) => host.querySelector("#" + id),
     querySelectorAll: (selector) => host.querySelectorAll(selector),
@@ -111,6 +115,10 @@ export function mountDashboard(host, DATA, preferences = {}) {
       allCategories: state.selected.size === records.length,
       years: visibleYears(),
       availableYears: years,
+      comparison: comparisonFrom && comparisonTo ? {
+        from: comparisonFrom,
+        to: comparisonTo,
+      } : undefined,
     });
   function visibleYears() {
     return years.filter((y) => state.shownYears.has(y));
@@ -160,61 +168,14 @@ export function mountDashboard(host, DATA, preferences = {}) {
   }
   function categoryText(item, i, totals, small = false) {
     if (!item.present[i]) return "—";
-    if (state.display === "percent")
-      return totals[i] > 0
-        ? ((item.values[i] / totals[i]) * 100).toFixed(1) + "%"
-        : "—";
+    if (state.display === "percent") {
+      const share = categoryShare(item, i, totals);
+      return share === null ? "—" : share.toFixed(1) + "%";
+    }
     return small ? compact(item.values[i]) : money(item.values[i]);
   }
   function model() {
-    const [a, b] = bounds(),
-      map = new Map();
-    for (const r of records) {
-      if (!state.selected.has(r.id)) continue;
-      const key = state.level === "groups" ? r.group : r.id;
-      let item = map.get(key);
-      if (!item) {
-        item = {
-          key,
-          name: state.level === "groups" ? r.group : r.name,
-          group: r.group,
-          values: years.map(() => 0),
-          present: years.map(() => false),
-        };
-        map.set(key, item);
-      }
-      years.forEach((y, i) => {
-        if (r.values[y]) {
-          item.present[i] = true;
-          item.values[i] += r.values[y]
-            .slice(a, b + 1)
-            .reduce((s, v) => s + v, 0);
-        }
-      });
-    }
-    return [...map.values()];
-  }
-  function delta(cur, prev, present = true, previousPresent = true) {
-    if (!present) return { text: "—", cls: "", difference: null };
-    const diff = cur - prev;
-    if (!previousPresent || prev === 0)
-      return {
-        text: cur > 0 ? "New" : cur === 0 ? "—" : "n/a",
-        cls: cur > 0 ? "rise" : cur < 0 ? "fall" : "",
-        difference: diff,
-      };
-    if (prev < 0)
-      return {
-        text: "n/a",
-        cls: diff > 0 ? "rise" : diff < 0 ? "fall" : "",
-        difference: diff,
-      };
-    const rate = (diff / prev) * 100;
-    return {
-      text: (rate > 0 ? "+" : "") + rate.toFixed(1) + "%",
-      cls: diff > 0 ? "rise" : diff < 0 ? "fall" : "",
-      difference: diff,
-    };
+    return annualItems(records, years, state.selected, state.level);
   }
 
   function buildFilters() {
@@ -293,21 +254,27 @@ export function mountDashboard(host, DATA, preferences = {}) {
     const [a, b] = bounds(),
       periodLabel = months[a] + "–" + months[b],
       width = $("chart-scroll").clientWidth || 1120,
-      maxColumns = Math.max(1, Math.floor(width / 140)),
-      rows = Math.max(1, Math.ceil(shown.length / maxColumns)),
-      columns = Math.max(1, Math.ceil(shown.length / rows)),
+      maxColumns = Math.max(1, Math.floor(width / 112)),
+      rows = Math.max(1, Math.ceil(years.length / maxColumns)),
+      columns = Math.max(1, Math.ceil(years.length / rows)),
       compactTotals = width / columns < 200;
     $("cards").style.gridTemplateColumns = `repeat(${columns}, minmax(0,1fr))`;
-    $("cards").classList.toggle("compact", compactTotals);
-    $("cards").innerHTML = shown
-      .map((year, j) => {
-        const i = years.indexOf(year),
-          p = years.indexOf(shown[j - 1]),
-          d = j ? delta(totals[i], totals[p]) : null,
-          total = { values: totals, present: years.map(() => true) };
-        return `<div class="panel year-card"><div class="card-year"><span>${year}</span><span class="${DATA.partialYears.includes(year) ? "partial" : ""}" ${DATA.partialYears.includes(year) ? 'title="Current year. Partial data is used."' : ""}>${DATA.partialYears.includes(year) ? "Partial year" : periodLabel}</span></div><div class="amount" title="${esc(totalText(total, i))}">${totalText(total, i, compactTotals)}</div><div class="delta">${j ? `<div class="delta-main"><span class="${d.cls}">${d.text}</span><span>vs ${shown[j - 1]}${year - shown[j - 1] > 1 ? " (" + (year - shown[j - 1]) + " years)" : ""}</span></div>` : ""}</div></div>`;
-      })
-      .join("");
+    const total = { values: totals, present: years.map(() => true) };
+    for (const [i, year] of years.entries()) {
+      const card = $("cards").children[i],
+        amount = card.querySelector(".amount"),
+        change = card.querySelector(".delta"),
+        j = shown.indexOf(year),
+        previous = shown[j - 1];
+      amount.textContent = j < 0 ? "—" : totalText(total, i, compactTotals);
+      amount.title = j < 0 ? "" : totalText(total, i);
+      if (j > 0) {
+        const d = delta(totals[i], totals[years.indexOf(previous)]);
+        change.innerHTML = `<span class="${d.cls}">${d.text}</span><span>vs ${previous}${year - previous > 1 ? " (" + (year - previous) + " years)" : ""}</span>`;
+      } else {
+        change.textContent = j < 0 ? "Excluded" : state.display === "percent" && i === baselineIndex() ? "Baseline" : "First selected year";
+      }
+    }
     $("notice").hidden = !shown.length;
     $("notice").textContent = shown.some((y) => DATA.partialYears.includes(y))
       ? "The current year is partial. January–December is used without extrapolation."
@@ -318,13 +285,69 @@ export function mountDashboard(host, DATA, preferences = {}) {
       base >= 0
         ? `Year totals: ${years[base]} = 100%`
         : "Select a complete year to use as the 100% baseline.";
-    renderChart(items);
+    renderChart(items, columns === years.length && shown.length === years.length);
+    renderComparison(items, totals);
     $("download").disabled = !shown.length;
     $("export-png").disabled = !$("chart").querySelector("svg");
     persist();
   }
 
-  function renderChart(items) {
+  function renderComparison(items, totals) {
+    const shown = visibleYears();
+    const ready = shown.length >= 2 && items.length > 0;
+    $("comparison-content").hidden = !ready;
+    $("comparison-empty").hidden = ready;
+    $("comparison-empty").textContent = shown.length < 2
+      ? "Select at least two years to compare spending."
+      : "Select categories to compare spending.";
+    for (const id of ["comparison-from", "comparison-to"])
+      $(id).disabled = !ready;
+    if (!ready) {
+      for (const id of ["comparison-rows", "comparison-totals", "comparison-caption", "comparison-period"])
+        $(id).textContent = "";
+      return;
+    }
+    if (!shown.includes(comparisonFrom) || !shown.includes(comparisonTo) || comparisonFrom >= comparisonTo) {
+      comparisonFrom = shown.at(-2);
+      comparisonTo = shown.at(-1);
+    }
+    const option = (year, selected) => `<option value="${year}" ${year === selected ? "selected" : ""}>${year}${DATA.partialYears.includes(year) ? " (partial)" : ""}</option>`;
+    $("comparison-from").innerHTML = shown.slice(0, -1).map((year) => option(year, comparisonFrom)).join("");
+    $("comparison-to").innerHTML = shown.filter((year) => year > comparisonFrom).map((year) => option(year, comparisonTo)).join("");
+    const previous = years.indexOf(comparisonFrom), current = years.indexOf(comparisonTo);
+    const percent = state.display === "percent";
+    const changes = changesBetween(items, totals, previous, current);
+    const value = (change) => percent ? change.shareDifference : change.difference;
+    const ranked = [...changes].sort((a, b) => {
+      const av = value(a), bv = value(b);
+      return av === null ? (bv === null ? 0 : 1) : bv === null ? -1 : Math.abs(bv) - Math.abs(av);
+    });
+    const signed = (amount) => {
+      if (amount === null) return "—";
+      if (!percent) return `${amount > 0 ? "+" : ""}${money(amount)}`;
+      const rounded = Math.round(amount * 10) / 10;
+      return `${rounded > 0 ? "+" : ""}${rounded === 0 ? "0.0" : rounded.toFixed(1)} pp`;
+    };
+    const direction = (amount) => amount > 0 ? "rise" : amount < 0 ? "fall" : "";
+    const name = (item) => `${esc(clean(item.name))}${state.level === "categories" ? `<span class="row-group">${esc(clean(item.group))}</span>` : ""}`;
+    const overall = delta(totals[current], totals[previous]);
+    const period = `${comparisonTo} vs ${comparisonFrom}${comparisonTo - comparisonFrom > 1 ? ` (${comparisonTo - comparisonFrom} years)` : ""}`;
+    const partial = [comparisonFrom, comparisonTo].some((year) => DATA.partialYears.includes(year));
+    $("comparison-period").textContent = period;
+    $("comparison-warning").hidden = !partial;
+    $("comparison-warning").textContent = "The current year is partial. January–December activity is compared without extrapolation.";
+    $("comparison-caption").textContent = `${state.level === "groups" ? "Category groups" : "Categories"}, ${period}. ${percent ? "Shares of selected spending; changes in percentage points." : `Net spending in ${DATA.currency}.`}`;
+    $("comparison-name-heading").textContent = state.level === "groups" ? "Group" : "Category";
+    $("comparison-from-heading").textContent = String(comparisonFrom);
+    $("comparison-to-heading").textContent = String(comparisonTo);
+    $("comparison-change-heading").textContent = percent ? "Share change" : "Spending change";
+    const changeLabel = percent ? "Share change" : "Spending change";
+    $("comparison-rows").innerHTML = ranked.map((change) => `<tr role="row"><th scope="row">${name(change.item)}</th><td role="cell" data-label="${comparisonFrom}">${esc(categoryText(change.item, previous, totals))}</td><td role="cell" data-label="${comparisonTo}">${esc(categoryText(change.item, current, totals))}</td><td role="cell" data-label="${changeLabel}" class="${direction(value(change))}">${esc(signed(value(change)))}${percent ? "" : `<span class="change-amount">${esc(change.text)}</span>`}</td></tr>`).join("");
+    const total = { values: totals, present: years.map(() => true) };
+    $("comparison-totals").innerHTML = `<tr role="row"><th scope="row">${percent ? "Year total" : "Selected spending"}</th><td role="cell" data-label="${comparisonFrom}">${esc(totalText(total, previous))}</td><td role="cell" data-label="${comparisonTo}">${esc(totalText(total, current))}</td><td role="cell" data-label="${percent ? "Total growth" : changeLabel}" class="${overall.cls}">${esc(percent ? overall.text : signed(overall.difference))}<span class="change-amount">${percent ? "Total growth" : esc(overall.text)}</span></td></tr>`;
+  }
+
+  function renderChart(items, alignedYears) {
     $("chart-panel").classList.remove("has-hover");
     hideTooltip();
     const shown = visibleYears(),
@@ -344,7 +367,7 @@ export function mountDashboard(host, DATA, preferences = {}) {
       textOffset = tight ? 9 : dense ? 13 : 21,
       pad = tight ? 6 : dense ? 12 : 28,
       H = Math.max(400, active.length * 50 + 46),
-      top = dense ? 38 : 20,
+      top = alignedYears ? 20 : 38,
       gap = 4,
       labelSpacing = 34,
       nodeWidth = tight ? 4 : 6,
@@ -381,7 +404,7 @@ export function mountDashboard(host, DATA, preferences = {}) {
     });
 
     let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Sankey comparison of selected ${state.level === "groups" ? "category groups" : "categories"} across ${shown.join(", ")}. ${state.display === "percent" ? "Category values are percentages of each year’s selected total." : `Amounts in ${esc(DATA.currency)}.`}">`;
-    if (dense)
+    if (!alignedYears)
       shown.forEach((y, k) => {
         svg += `<text class="year-heading" x="${xs[k]}" y="17">${y}</text>`;
       });
@@ -451,8 +474,13 @@ export function mountDashboard(host, DATA, preferences = {}) {
         );
         e.addEventListener("pointermove", positionTooltip);
         e.addEventListener("pointerleave", hideHighlight);
-        e.addEventListener("focus", (ev) => highlight(+e.dataset.item, ev));
-        e.addEventListener("blur", hideHighlight);
+        if (e.classList.contains("node")) {
+          e.addEventListener("focus", (ev) => {
+            e.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+            highlight(+e.dataset.item, ev);
+          });
+          e.addEventListener("blur", hideHighlight);
+        }
       });
   }
 
@@ -498,6 +526,7 @@ export function mountDashboard(host, DATA, preferences = {}) {
     });
     copy.querySelectorAll(".ribbon").forEach((e) => (e.style.opacity = ".27"));
     copy.querySelectorAll(".node").forEach((e) => (e.style.opacity = "1"));
+    copy.querySelectorAll(".year-heading").forEach((e) => e.remove());
     const [, , width, height] = source
         .getAttribute("viewBox")
         .split(" ")
@@ -710,6 +739,7 @@ export function mountDashboard(host, DATA, preferences = {}) {
     render();
   };
   $("reset").onclick = () => {
+    comparisonFrom = comparisonTo = undefined;
     state = {
       level: "groups",
       display: state.display,
@@ -722,6 +752,16 @@ export function mountDashboard(host, DATA, preferences = {}) {
   };
   $("download").onclick = exportCSV;
   $("export-png").onclick = exportPNG;
+  $("comparison-from").onchange = (event) => {
+    comparisonFrom = Number(event.target.value);
+    if (comparisonFrom >= comparisonTo)
+      comparisonTo = visibleYears().find((year) => year > comparisonFrom);
+    render();
+  };
+  $("comparison-to").onchange = (event) => {
+    comparisonTo = Number(event.target.value);
+    render();
+  };
   for (const display of ["amounts", "percent"])
     $(display).onclick = () => {
       state.display = display;
@@ -731,13 +771,13 @@ export function mountDashboard(host, DATA, preferences = {}) {
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") hideHighlight();
   });
-  $("year-options").innerHTML = years
+  $("cards").innerHTML = years
     .map(
       (y) =>
-        `<label class="year-choice"><input type="checkbox" data-year="${y}" checked><span>${y}</span></label>`,
+        `<label class="year-card"><span class="card-year"><input type="checkbox" data-year="${y}" aria-label="Display ${y}" aria-describedby="year-total-${y} year-change-${y}${DATA.partialYears.includes(y) ? " year-partial-" + y : ""}"><span>${y}</span>${DATA.partialYears.includes(y) ? `<span class="partial" id="year-partial-${y}" title="Current year. Partial data is used.">Partial</span>` : ""}</span><span class="amount" id="year-total-${y}"></span><span class="delta" id="year-change-${y}"></span></label>`,
     )
     .join("");
-  $("year-options").addEventListener("change", (ev) => {
+  $("cards").addEventListener("change", (ev) => {
     const e = ev.target;
     if (e.dataset.year === undefined) return;
     const y = +e.dataset.year;
@@ -756,7 +796,8 @@ export function mountDashboard(host, DATA, preferences = {}) {
       const width = Math.round(entries[0].contentRect.width);
       if (width !== lastWidth) {
         lastWidth = width;
-        render();
+        cancelAnimationFrame(resizeFrame);
+        resizeFrame = requestAnimationFrame(() => render());
       }
     });
     observer.observe($("chart-scroll"));
@@ -767,12 +808,14 @@ export function mountDashboard(host, DATA, preferences = {}) {
   } catch (error) {
     lifecycle.abort();
     observer?.disconnect();
+    cancelAnimationFrame(resizeFrame);
     throw error;
   }
 
   return () => {
     lifecycle.abort();
     observer?.disconnect();
+    cancelAnimationFrame(resizeFrame);
     host.innerHTML = "";
   };
 }
