@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,7 +20,7 @@ assert(chromePath, "Install Chrome/Chromium or set CHROME_PATH to its executable
 assert(existsSync("dist/index.html"), "Run npm run build before npm run test:browser.");
 
 const temporary = mkdtempSync(join(tmpdir(), "sankey-browser-"));
-let server, chrome, socket;
+let server, chrome, socket, call;
 try {
   const root = join(temporary, "site");
   cpSync("dist", root, { recursive: true });
@@ -55,7 +56,7 @@ try {
     if (message.error) task.reject(Error(message.error.message));
     else task.resolve(message.result);
   });
-  const call = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+  call = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
     const id = ++sequence;
     const timer = setTimeout(() => { pending.delete(id); reject(Error(`${method} timed out.`)); }, 5000);
     pending.set(id, { resolve, reject, timer });
@@ -120,15 +121,18 @@ try {
     }
   }
 } finally {
-  socket?.close();
   if (chrome?.pid && chrome.exitCode === null) {
     const exited = once(chrome, "exit");
     const killTimer = setTimeout(() => chrome.kill("SIGKILL"), 3000);
-    chrome.kill("SIGTERM");
+    if (call && socket?.readyState === WebSocket.OPEN) {
+      try { await call("Browser.close"); }
+      catch { chrome.kill("SIGTERM"); }
+    } else chrome.kill("SIGTERM");
     await exited;
     clearTimeout(killTimer);
   }
+  socket?.close();
   if (server) await new Promise((resolve) => server.httpServer.close(resolve));
-  // Chrome helpers can finish writing after the parent process exits.
-  rmSync(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  // Retry the directory scan if Chrome finishes a late profile write.
+  await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
