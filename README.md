@@ -4,6 +4,8 @@ Compare your YNAB spending across years in a Sankey chart. Follow a category fro
 
 **[Try the app](https://sankey-yoy-for-ynab.chekalsky.com/) · [Privacy](https://sankey-yoy-for-ynab.chekalsky.com/privacy) · [Report a problem](https://github.com/chekalsky/sankey-yoy-for-ynab/issues)**
 
+[Try Demo](https://sankey-yoy-for-ynab.chekalsky.com/example) without connecting to YNAB: 12 categories in three groups, five full years, and invented names and amounts. Filters, comparison controls and exports work as in the connected app. The demo does not read or change your tab's authorization, cache or preferences.
+
 ## What you can do
 
 - Compare selected calendar years, using category groups or individual categories.
@@ -11,6 +13,7 @@ Compare your YNAB spending across years in a Sankey chart. Follow a category fro
 - Keep YNAB’s category order, names and emojis.
 - Switch between amounts and percentages. Your view is remembered within the same authorized tab.
 - Inspect values with mouse or keyboard tooltips, and download CSV or PNG files.
+- Compare two displayed years in a table with the largest changes first.
 
 The app connects to YNAB with read-only OAuth access. Your browser calculates the comparison and creates downloads locally.
 
@@ -98,13 +101,13 @@ Cloudflare serves the hosted app and receives ordinary website request metadata.
 
 Percentage mode hides calculated money amounts and redacts recognizable currency-labelled amounts in names. **Plan and category names remain visible**, and numbers without a currency label may remain. Review an export before sharing it.
 
-The full [privacy policy](https://sankey-yoy-for-ynab.chekalsky.com/privacy) covers retention and deletion. The [privacy and UX review](docs/privacy-and-ux-review.md) explains the implementation decisions.
+The full [privacy policy](https://sankey-yoy-for-ynab.chekalsky.com/privacy) covers retention and deletion.
 
 ## How it works
 
 After authorization, the app reads the plan’s category list and month index, fetches monthly category activity, and adds it up locally. Categories are matched by YNAB ID, so a rename does not split their history. Refunds reduce net spending. Hidden categories with spending history remain included; internal and credit-card payment bookkeeping is excluded.
 
-Full past January–December years are selected by default. An incomplete starting year is excluded. The current year becomes available in December and is marked **Partial year**. All comparisons use January–December without extrapolating unfinished data.
+Full past January–December years are selected by default. An incomplete starting year is excluded. The current year becomes available in December and is marked **Partial**. All comparisons use January–December without extrapolating unfinished data. Each year card shows its total and change, and its checkbox includes or excludes that year. Excluded years stay available to select again. When all cards fit on one row, they also serve as the chart's year headings.
 
 The two percentage calculations serve different purposes:
 
@@ -112,6 +115,8 @@ The two percentage calculations serve different purposes:
 - **Annual totals:** the first displayed complete year is 100%. A later total of 120% means selected spending is 20% above that baseline.
 
 Change figures compare with the previous displayed year. Undefined percentages show a dash. Negative net spending remains in totals and CSV, but has no positive ribbon width. Amounts use the plan’s currency.
+
+The comparison table uses the two years selected in **From year** and **To year**, initially the latest displayed pair. The pair is remembered in the same authorized tab. The table always shows the largest absolute changes first, including decreases. In Amounts mode, changes show the money difference and relative growth. In Percentages mode, category changes show **percentage points**: moving from 20% to 25% of selected spending is +5.0 pp. Year totals still use the baseline above. Refund-only categories remain visible in the table even when they have no positive ribbon. Charts, filters and CSV exports keep YNAB order.
 
 ### Loading and YNAB’s request limit
 
@@ -130,9 +135,38 @@ YNAB allows **200 requests per access token per rolling hour**. The app saves co
 
 ## Development and feedback
 
-Built with React, TypeScript and Vite. Run `npm test` for automated checks and `npm run build` for a production build.
+Built with React, TypeScript and Vite.
 
-See the [development guide](docs/development.md) for browser fixtures and deployment. If something breaks, [open an issue](https://github.com/chekalsky/sankey-yoy-for-ynab/issues) with your browser, the steps and the error message. Use fictional examples or redact financial details; keep tokens and private exports out of issues.
+```sh
+npm test
+npm run build
+npm run test:browser
+```
+
+Browser checks use fictional data, isolated temporary browser profiles, and a temporary build copy. Install Chrome or Chromium, or set `CHROME_PATH` to its executable. The checks cover reloads, exports, recovery, comparison controls, privacy and keyboard focus at desktop and mobile widths.
+
+### Preview with fictional data
+
+The public `/example` page is included in every build and works without OAuth configuration. Build and run `npm run preview` to open it locally.
+
+After building, generate the local preview pages and start the server:
+
+```sh
+node scripts/browser-fixture.mjs
+npm run preview
+```
+
+Open `/preview.html` at the address printed by Vite. `/reload-check.html` runs the full interactive regression. These diagnostic pages intercept API calls with fictional data; `/preview.html` labels the fictional data while regression pages report PASS or FAILED. Never deploy diagnostic pages; run `npm run build` again to remove them from `dist`. The public `/example` page stays in the build.
+
+### Deployment
+
+GitHub Actions runs the checks and deploys to Cloudflare Pages on pushes to `main`. Configure the repository secrets `YNAB_CLIENT_ID`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The client ID is public; keep the OAuth Client Secret out of this project.
+
+For your own deployment, register its exact HTTPS root redirect URL and privacy policy URL in a separate YNAB OAuth application. Change the Pages project and domain in the workflow and `scripts/ensure-pages.mjs` before enabling deployment. Review `public/_headers` and the privacy policy for your hosting environment.
+
+Before a release, verify production OAuth and reconcile annual totals against an owner-authorized YNAB export locally. Automated checks do not replace live-data verification or YNAB approval. Keep exports, tokens, browser profiles and real financial data out of Git and screenshots.
+
+If something breaks, [open an issue](https://github.com/chekalsky/sankey-yoy-for-ynab/issues) with your browser, the steps and the error message. Use fictional examples or redact financial details; keep tokens and private exports out of issues.
 
 ## License and attribution
 

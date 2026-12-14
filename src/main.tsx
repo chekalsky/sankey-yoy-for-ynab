@@ -18,10 +18,12 @@ import { type SavedView } from "./view";
 import { Recovery } from "./Recovery";
 import { mountDashboard } from "./dashboard.js";
 import markup from "./dashboard.html?raw";
+import { exampleData } from "./example";
 import "./dashboard.css";
 import "./styles.css";
 
-const callbackError = captureCallback();
+const exampleRoute = location.pathname.replace(/\/$/, "") === "/example";
+const callbackError = exampleRoute ? null : captureCallback();
 const privacyRoute = location.pathname.replace(/\/$/, "") === "/privacy";
 const SOURCE = "https://github.com/chekalsky/sankey-yoy-for-ynab";
 function Footer() {
@@ -29,6 +31,7 @@ function Footer() {
     <footer className="legal">
       <nav>
         <a href="/privacy">Privacy</a>
+        <a href="/example">Demo</a>
         <a href={SOURCE} target="_blank" rel="noopener noreferrer">
           Source
         </a>
@@ -121,16 +124,17 @@ function Preview() {
   return (
     <figure
       className="preview"
-      aria-label="Fictional example of category spending across three years"
+      aria-label="Fictional demo of category spending across three years"
     >
-      <figcaption>Example with fictional data</figcaption>
-      <svg viewBox="0 0 640 230" role="img">
+      <figcaption>Fictional household · 12 categories · 3 groups</figcaption>
+      <svg viewBox="0 0 640 260" role="img">
         <g fill="#007f86" opacity=".24">
           <path d="M30 50C200 50 200 65 320 65S480 45 600 45V120C480 120 450 140 320 140S180 130 30 130Z" />
           <path
             fill="#b46b00"
-            d="M30 160C180 160 200 165 320 165S480 160 600 160V190C480 190 450 205 320 205S180 200 30 200Z"
+            d="M30 140C180 140 200 155 320 155S480 140 600 140V175C480 175 450 195 320 195S180 180 30 180Z"
           />
+          <path fill="#c3475c" d="M30 200C180 200 200 215 320 215S480 195 600 195V240C480 240 450 250 320 250S180 235 30 235Z" />
         </g>
         <g fill="#172b44" fontSize="16">
           <text x="30" y="25">
@@ -143,11 +147,12 @@ function Preview() {
             2025
           </text>
           <text x="45" y="90">
-            🏡 Home
+            🏡 Everyday living
           </text>
-          <text x="45" y="180">
-            🍎 Food
+          <text x="45" y="165">
+            🌿 Life &amp; leisure
           </text>
+          <text x="45" y="225">🌱 Savings &amp; goals</text>
         </g>
       </svg>
     </figure>
@@ -160,28 +165,46 @@ function Dashboard({
   onCacheAvailabilityChange,
 }: {
   data: ChartData;
-  cache: TabCache;
-  onPrivacyChange: (hidden: boolean) => void;
-  onCacheAvailabilityChange: (available: boolean) => void;
+  cache?: TabCache;
+  onPrivacyChange?: (hidden: boolean) => void;
+  onCacheAvailabilityChange?: (available: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const host = ref.current!;
     host.innerHTML = markup;
     return mountDashboard(host, data, {
-      view: {
+      view: cache ? {
         ...cache.read<SavedView>("plan.view"),
         display: cache.read("display") === "amounts" ? "amounts" : "percent",
-      },
-      save: (view: SavedView) => {
+      } : { level: "categories", display: "amounts" },
+      save: cache ? (view: SavedView) => {
         cache.write("display", view.display);
         cache.write("plan.view", view);
-        onPrivacyChange(view.display === "percent");
-        onCacheAvailabilityChange(cache.available);
-      },
+        onPrivacyChange?.(view.display === "percent");
+        onCacheAvailabilityChange?.(cache.available);
+      } : undefined,
     });
   }, [data, cache, onPrivacyChange, onCacheAvailabilityChange]);
-  return <div ref={ref} />;
+  return (
+    <div className="layout">
+      <div className="dashboard-content" ref={ref} />
+      <Footer />
+    </div>
+  );
+}
+function Example() {
+  return (
+    <>
+      <header className="app-nav">
+        <a className="skip" href="#workspace">Skip to comparison</a>
+        <a href="/">Sankey YoY for YNAB</a>
+        <span className="example-label">Fictional household</span>
+        <nav><a href="/">Back to app</a><a href="/privacy">Privacy</a></nav>
+      </header>
+      <Dashboard data={exampleData} />
+    </>
+  );
 }
 function App() {
   const [token, setToken] = useState<Token | null>(() => readToken());
@@ -198,7 +221,6 @@ function App() {
   const [retry, setRetry] = useState(0);
   const session = useRef<YnabSession | null>(null);
   const refreshRequested = useRef(false);
-  const [checkedAt, setCheckedAt] = useState(0);
   const [cacheAvailable, setCacheAvailable] = useState(true);
   const [rateLimitUntil, setRateLimitUntil] = useState(0);
   const request = useRef<AbortController | null>(null);
@@ -233,7 +255,6 @@ function App() {
     setData(null);
     setPlans([]);
     setPlanId("");
-    setCheckedAt(0);
     setRateLimitUntil(0);
     loadedPlan.current = "";
     setHideAmounts(true);
@@ -339,7 +360,6 @@ function App() {
         loadedPlan.current = planId;
         setData(result.data);
         setPlans(result.catalog.plans);
-        setCheckedAt(result.checkedAt);
         setCacheAvailable(result.cacheAvailable);
       })
       .catch((e) => {
@@ -383,7 +403,7 @@ function App() {
               {error}
             </p>
           )}
-          <button
+          <div className="connect-actions"><button
             className="primary"
             disabled={!client || !storageReady}
             onClick={() => {
@@ -398,6 +418,7 @@ function App() {
           >
             {configReady ? "Connect to YNAB" : "Loading connection…"}
           </button>
+          <a className="example-link" href="/example">Try Demo</a></div>
           <p className="fine">
             Read-only access. Summaries are cached only in this tab until
             authorization expires or you disconnect.{" "}
@@ -409,11 +430,6 @@ function App() {
               site to connect securely. No YNAB data has been requested.
             </p>
           )}
-          {configReady && !client && (
-            <p className="message">
-              YNAB connection is being configured. Please check back soon.
-            </p>
-          )}
         </main>
         <Footer />
       </>
@@ -421,6 +437,7 @@ function App() {
   return (
     <>
       <header className="app-nav">
+        {data && <a className="skip" href="#workspace">Skip to comparison</a>}
         <a href="/">Sankey YoY for YNAB</a>
         <label>
           Plan{" "}
@@ -480,11 +497,14 @@ function App() {
       )}
       {data && (
         <>
-          <p className="cache-status" role="status">
-            {cacheAvailable
-              ? `${busy || error ? "Showing saved data" : "Saved in this tab"} · Checked ${new Date(checkedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. Refresh to check YNAB for changes.`
-              : "Browser storage is unavailable or full. View changes may not survive a reload; reloading may use more YNAB requests."}
-          </p>
+          {!cacheAvailable && (
+            <div className="loading">
+              <p className="message" role="status">
+                Browser storage is unavailable or full. View changes may not
+                survive a reload; reloading may use more YNAB requests.
+              </p>
+            </div>
+          )}
           {session.current && (
             <Dashboard
               data={data}
@@ -495,12 +515,12 @@ function App() {
           )}
         </>
       )}
-      <Footer />
+      {!data && <Footer />}
     </>
   );
 }
 createRoot(document.getElementById("root")!).render(
   <Recovery>
-    <App />
+    {exampleRoute ? <Example /> : <App />}
   </Recovery>,
 );

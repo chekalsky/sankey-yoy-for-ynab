@@ -7,3 +7,8 @@ playwright-report/
 .DS_Store
 .browser-check/
 .taste-skill/
+
+# Keep supporting docs local; README.md is the only tracked Markdown document.
+docs/
+*.md
+!/README.md
