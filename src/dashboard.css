@@ -159,8 +159,9 @@ button:active{transform:translateY(1px)}
 .comparison-heading p{margin:4px 0 0;color:var(--muted);font-size:1rem}
 .comparison-controls{display:flex;flex-wrap:wrap;gap:12px}
 .comparison-controls label{display:flex;flex-direction:column;gap:4px;color:var(--muted);font-size:13px;font-weight:500}
-.comparison-controls select{min-height:32px;max-width:100%;color:var(--ink);font-size:14px;font-weight:400}
+.comparison-controls select{appearance:none;min-width:88px;min-height:32px;max-width:100%;padding:4px 30px 4px 10px;border:1px solid var(--line-strong);border-radius:4px;background:var(--paper) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%23586a80' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 10px center/12px 12px;color:var(--ink);font-size:14px;font-weight:400}
 .comparison-controls select:focus-visible{outline:revert;outline-offset:revert}
+@media(forced-colors:active){.comparison-controls select{appearance:auto;background-image:none}}
 
 .comparison-message{color:var(--muted);line-height:1.5;font-size:14px}
 .comparison-scroll{border:1px solid var(--line);border-radius:var(--radius);max-height:560px}
