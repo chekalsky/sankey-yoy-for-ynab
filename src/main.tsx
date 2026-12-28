@@ -4,15 +4,16 @@ import {
   authorize,
   captureCallback,
   clearSession,
+  expireSession,
   readToken,
   type Token,
 } from "./auth";
 import { ApiError } from "./api";
 import { type Plan, type ChartData } from "./data";
-import { openTabCache } from "./session-cache";
+import { openTabCache, type TabCache } from "./session-cache";
 import { YnabSession } from "./ynab-session";
-import { TabCache } from "./session-cache";
-import { canSaveSession } from "./browser-storage";
+import { pruneMonths } from "./month-cache";
+import { canSaveSession, DISCONNECT_KEY } from "./browser-storage";
 import { privateLabel } from "./privacy";
 import { type SavedView } from "./view";
 import { Recovery } from "./Recovery";
@@ -56,33 +57,45 @@ function Privacy() {
     <main className="document">
       <a href="/">Sankey YoY for YNAB</a>
       <h1>Privacy</h1>
-      <p>Last updated 12 December 2026.</p>
+      <p>Last updated 28 December 2026.</p>
       <h2>Purpose and access</h2>
       <p>
         This app compares your category spending across calendar years. It
-        requests read-only OAuth access to your plan list, category groups and
-        categories, monthly category activity, and currency settings. Monthly
-        API responses also contain assigned amounts, balances, and notes. We
+        requests read-only OAuth access to your YNAB user ID, plan list,
+        category groups and categories, monthly category activity, and currency
+        settings. Monthly API responses also contain assigned amounts,
+        balances, and notes. We
         discard these unused fields. We do not request the transaction register
         or write changes to YNAB.
       </p>
       <h2>Local processing and retention</h2>
       <p>
-        Your browser communicates directly with api.ynab.com. Financial
-        summaries and the plan list are cached in this tab’s sessionStorage,
-        alongside the short-lived access token and pending OAuth state.
-        Reloading reuses these summaries without requesting them again. Use
-        Refresh to check for changes in YNAB. A changed plan is reloaded so
-        historical edits and recategorization are included. Cached spending is
-        cleared when you switch plans, disconnect, or the authorization expires
-        within two hours. Closing the tab normally ends its session; browser
-        session restore can retain sessionStorage until it expires. Financial
-        summaries are never saved in localStorage, cookies, or a server
-        database. Your selected years, category IDs, view level, and amount or
-        percentage mode are remembered only in the same tab. Cache contents are
-        not encrypted by this app; they rely on your browser and device
-        protections. If storage is full or unavailable after connecting,
-        summaries stay in memory.
+        Your browser communicates directly with api.ynab.com. This tab’s
+        sessionStorage holds your access token, pending sign-in request,
+        user ID, plan and category details, and view preferences. Your session
+        expires within two hours. Closing the tab normally ends the session,
+        though your browser may restore it.
+      </p>
+      <p>
+        To speed up your next visit, this browser saves monthly spending
+        summaries in localStorage. They include category IDs, activity amounts
+        and names for categories missing from the current list. We use a
+        fingerprint of your YNAB user ID, plan ID and plan modification time
+        to match summaries to your account and plan when you reconnect.
+      </p>
+      <p>
+        The current and previous calendar months expire one hour after download.
+        Older months expire after two days. Each successful login to the same
+        unchanged plan restarts that two-day window for unexpired summaries.
+        Closing the tab or letting your session expire keeps these summaries.
+        Expired entries are removed when the app next checks the cache.
+        Switching plans replaces the saved summaries. Use Refresh to check for
+        changes in YNAB, including edits to past spending.
+      </p>
+      <p>
+        The app does not encrypt the cache. It relies on your browser and
+        device protections. If browser storage is full or unavailable, the app
+        can keep summaries in this tab or in memory.
       </p>
       <p>
         Cloudflare Pages serves the static application and receives ordinary
@@ -104,8 +117,9 @@ function Privacy() {
         your device until you delete them.
       </p>
       <p>
-        Use “Disconnect and clear data” to erase the app’s session, cached
-        summaries, and in-memory records. You can also clear this site’s browser
+        Click “Disconnect and clear data” to erase the app’s session, cached
+        summaries and preferences. After your session expires, use “Clear saved
+        data” on the connection page. You can also clear this site’s browser
         data, and revoke authorization in{" "}
         <a href="https://app.ynab.com/settings">YNAB Account Settings</a>. For
         privacy or deletion requests,{" "}
@@ -208,6 +222,7 @@ function Example() {
 }
 function App() {
   const [token, setToken] = useState<Token | null>(() => readToken());
+  const [hasSavedData, setHasSavedData] = useState(() => pruneMonths());
   const [client, setClient] = useState("");
   const [configReady, setConfigReady] = useState(false);
   const [storageReady] = useState(canSaveSession);
@@ -245,9 +260,9 @@ function App() {
       });
     return () => controller.abort();
   }, []);
-  function disconnect() {
+  function endSession(erase: boolean, message = "") {
     request.current?.abort();
-    const cleared = clearSession();
+    const cleared = erase ? clearSession() : expireSession();
     const cacheCleared = session.current?.cache.clear() ?? true;
     session.current = null;
     refreshRequested.current = false;
@@ -258,13 +273,22 @@ function App() {
     setRateLimitUntil(0);
     loadedPlan.current = "";
     setHideAmounts(true);
+    setHasSavedData(pruneMonths());
     setError(
       cleared && cacheCleared
-        ? ""
+        ? message
         : "Disconnected. Browser storage could not be cleared. Clear this site’s data in your browser settings.",
     );
     setProgress([]);
   }
+  useEffect(() => {
+    function onStorage(event: StorageEvent) {
+      if (event.key === DISCONNECT_KEY && event.newValue)
+        endSession(false);
+    }
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
   function retryLoading(refresh = false) {
     if (refresh || !planId) refreshRequested.current = true;
     if (planId) setRetry((r) => r + 1);
@@ -277,8 +301,7 @@ function App() {
     if (!token) return;
     const id = setTimeout(
       () => {
-        disconnect();
-        setError("Your YNAB connection expired. Connect again to continue.");
+        endSession(false, "Your YNAB connection has expired. Reconnect to continue.");
       },
       Math.max(0, token.expiresAt - Date.now() - 30000),
     );
@@ -326,7 +349,7 @@ function App() {
     connect()
       .catch((e) => {
         if (controller.signal.aborted) return;
-        if (e instanceof ApiError && e.status === 401) disconnect();
+        if (e instanceof ApiError && e.status === 401) return endSession(false, e.message);
         if (e instanceof ApiError && e.status === 429)
           setRateLimitUntil(e.retryAt);
         setError(e.message);
@@ -365,7 +388,7 @@ function App() {
       .catch((e) => {
         if (controller.signal.aborted) return;
         if (refreshing) refreshRequested.current = true;
-        if (e instanceof ApiError && e.status === 401) disconnect();
+        if (e instanceof ApiError && e.status === 401) return endSession(false, e.message);
         if (e instanceof ApiError && e.status === 429)
           setRateLimitUntil(e.retryAt);
         setError(e.message);
@@ -403,25 +426,30 @@ function App() {
               {error}
             </p>
           )}
-          <div className="connect-actions"><button
-            className="primary"
-            disabled={!client || !storageReady}
-            onClick={() => {
-              try {
-                authorize(client);
-              } catch {
-                setError(
-                  "Browser session storage is required to connect securely.",
-                );
-              }
-            }}
-          >
-            {configReady ? "Connect to YNAB" : "Loading connection…"}
-          </button>
-          <a className="example-link" href="/example">Try Demo</a></div>
+          <div className="connect-actions">
+            <button
+              className="primary"
+              disabled={!client || !storageReady}
+              onClick={() => {
+                try {
+                  authorize(client);
+                } catch {
+                  setError(
+                    "Browser session storage is required to connect securely.",
+                  );
+                }
+              }}
+            >
+              {configReady ? "Connect to YNAB" : "Loading connection…"}
+            </button>
+            <a className="example-link" href="/example">Try Demo</a>
+            {hasSavedData && (
+              <button onClick={() => endSession(true)}>Clear saved data</button>
+            )}
+          </div>
           <p className="fine">
-            Read-only access. Summaries are cached only in this tab until
-            authorization expires or you disconnect.{" "}
+            Read-only access. Your spending summaries are cached in this browser
+            for up to 2 days. Click "Disconnect" to clear all saved data.{" "}
             <a href="/privacy">Privacy</a>
           </p>
           {!storageReady && (
@@ -464,7 +492,9 @@ function App() {
           >
             Refresh
           </button>
-          <button onClick={disconnect}>Disconnect and clear data</button>
+          <button onClick={() => endSession(true)}>
+            Disconnect and clear data
+          </button>
         </nav>
       </header>
       {error && (

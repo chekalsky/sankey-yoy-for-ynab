@@ -1,4 +1,4 @@
-import { clearAppStorage, tabStorage } from "./browser-storage";
+import { clearAppStorage, disconnectBrowser, tabStorage } from "./browser-storage";
 
 const PREFIX = "sankey-yoy.";
 const TOKEN = PREFIX + "token";
@@ -7,7 +7,8 @@ export type Token = {
   accessToken: string;
   expiresAt: number;
 };
-export const clearSession = clearAppStorage;
+export const clearSession = disconnectBrowser;
+export const expireSession = () => clearAppStorage();
 
 export function readToken(): Token | null {
   try {
@@ -23,7 +24,7 @@ export function readToken(): Token | null {
   } catch {
     /* Invalid or blocked storage requires reconnection. */
   }
-  clearSession();
+  expireSession();
   return null;
 }
 export function authorize(clientId: string) {

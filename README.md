@@ -79,7 +79,7 @@ If port 5173 is occupied, stop the other server before retrying. If YNAB rejects
 
 ### What the app accesses
 
-YNAB’s authorization can cover all your plans. The app loads **one selected plan at a time**, requesting plan summaries, categories, monthly category activity and currency settings. It does not request the transaction register or write changes to YNAB.
+YNAB’s authorization can cover all your plans. The app loads **one selected plan at a time**, requesting your YNAB user ID, plan summaries, categories, monthly category activity and currency settings. It does not request the transaction register or write changes to YNAB.
 
 Monthly API responses contain some extra fields. The app discards unused notes, balances, assigned amounts, goals and account details instead of retaining them.
 
@@ -87,13 +87,20 @@ Your browser talks directly to `api.ynab.com`. Financial data and access tokens 
 
 ### What stays in your browser
 
-The access token, a minimal spending cache, and view preferences use this tab’s `sessionStorage`. They are bound to the current authorization and expire within two hours. Financial summaries are not written to `localStorage` or a server database.
+The access token, user ID, plan and category details, and view preferences stay in this tab’s `sessionStorage`. The session expires within two hours. Closing the tab normally ends it, although browsers can restore tab sessions.
 
-Reloading a complete cached view makes no YNAB requests. Switching plans clears the previous plan’s summaries. Closing a tab normally ends its session, although browser session restore can retain tab storage; expired authorizations are rejected when the app opens again.
+Monthly spending summaries survive tab closure and automatic session expiry in this browser’s `localStorage`. They contain category IDs and activity amounts, plus labels for historical categories missing from the current list. A fingerprint of the user ID, plan ID and modification time ties them to one account and plan revision. The app verifies access with YNAB before reusing them after login.
+
+| Calendar month | Cache lifetime |
+| --- | --- |
+| Current and previous month | 1 hour from download, even if you reconnect |
+| Earlier months | 48 hours from download, renewed for another 48 hours on each login to the same unchanged plan |
+
+Reloading the page does not extend either limit. The app removes expired entries on the next cache check. Switching plans replaces the previous plan’s summaries. If the plan has changed or its modification time cannot be verified, the app requests fresh summaries.
 
 Cache contents rely on your browser and device protections; the app does not add its own encryption. If cache writes fail, the app uses memory and tells you that reload caching is unavailable.
 
-Use **Disconnect and clear data** to remove the app’s token, cache and preferences from this tab. To revoke the authorization itself, use **YNAB Account Settings → Authorized Applications**. Downloaded files remain on your computer until you delete them.
+Click **Disconnect and clear data** to clear the app’s data in this browser. You can also use **Clear saved data** on the connection page after your session expires. To revoke the authorization itself, use **YNAB Account Settings → Authorized Applications**. Downloaded files remain on your computer until you delete them.
 
 ### Hosted version and shared exports
 
@@ -124,10 +131,11 @@ A first load needs one request per eligible month, plus a few setup requests. Mo
 
 | Action | YNAB requests |
 | --- | --- |
-| Reload a complete cached view in the same tab | 0 |
+| Reload a complete, unexpired view in the same tab | 0 |
+| Reconnect to an unchanged plan | Account, plans, categories and month index, plus missing or expired months and currency settings if needed |
 | Change years, categories, or display mode; export a file | 0 |
-| Refresh an unchanged plan | 1 |
-| Resume an interrupted load | Missing months only |
+| Refresh an unchanged plan | 1 plus missing or expired months |
+| Resume an interrupted load | Missing or expired months only |
 
 If Refresh detects a changed plan, it reloads monthly summaries so historical edits and recategorization are included. Equal year totals alone cannot identify those changes. During a failed refresh, the last complete chart stays available and is labelled as saved data.
 

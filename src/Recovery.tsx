@@ -17,7 +17,7 @@ export class Recovery extends Component<
         <h1>The dashboard could not open.</h1>
         <p>
           Reload the page to try again, or disconnect and clear this app’s data
-          in this tab.
+          in this browser.
         </p>
         <div className="recovery-actions">
           <a href="/">Reload page</a>

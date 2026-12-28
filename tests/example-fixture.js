@@ -1,5 +1,7 @@
 (() => {
   const storage = sessionStorage;
+  const browser = localStorage;
+  browser.setItem("sankey-yoy.month.2024-01-01", "fictional-month");
   storage.setItem("sankey-yoy.token", JSON.stringify({ accessToken: "fictional-isolation-token", expiresAt: Date.now() + 3600000 }));
   storage.setItem("sankey-yoy.cache.plan.view", "fictional-saved-view");
   const before = JSON.stringify(Object.keys(storage).sort().map((key) => [key, storage.getItem(key)]));
@@ -25,7 +27,7 @@
       check(document.querySelectorAll("[data-group]").length === 3 && document.querySelectorAll("[data-category]").length === 12, "Example has twelve categories in three groups");
       check($("cards").children.length === 5 && $("comparison-rows").rows.length === 12, "All five years and twelve comparison rows load");
       check($("amounts").getAttribute("aria-pressed") === "true" && $("categories").getAttribute("aria-pressed") === "true", "Example starts with category amounts");
-      check(!document.querySelector(".app-nav select") && !document.body.textContent.includes("Disconnect and clear data"), "Example does not expose live-plan controls");
+      check(!document.querySelector(".app-nav select") && !document.body.textContent.includes("Disconnect"), "Example does not expose live-plan controls");
       $("percent").click();
       check(!/\p{Sc}|\bEUR\b/u.test(document.querySelector(".layout").innerHTML), "Example percentage mode hides money everywhere");
       const changes = [...$("comparison-rows").rows].map((row) => Math.abs(parseFloat(row.cells[3].textContent)));
@@ -37,6 +39,7 @@
       $("reset").click();
       check($("selection-count").textContent === "12/12" && $("percent").getAttribute("aria-pressed") === "true", "Reset restores all categories without revealing money");
       check(requests === 0, "The example makes no config or YNAB requests");
+      check(browser.getItem("sankey-yoy.month.2024-01-01") === "fictional-month", "Example leaves browser spending summaries untouched");
       check(JSON.stringify(Object.keys(storage).sort().map((key) => [key, storage.getItem(key)])) === before, "Example leaves the signed-in tab's authorization and preferences untouched");
       check(document.documentElement.scrollWidth <= innerWidth + 1, "Example fits the viewport");
       document.documentElement.dataset.checkResult = `PASS ${checks} public example assertions`;

@@ -1,7 +1,8 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { TabCache, openTabCache } from "./session-cache";
 import { YnabSession } from "./ynab-session";
-import { clearSession, readToken } from "./auth";
+import { clearSession, expireSession, readToken } from "./auth";
+import { pruneMonths } from "./month-cache";
 
 class MemoryStorage implements Storage {
   private entries = new Map<string, string>();
@@ -37,6 +38,7 @@ let storage: MemoryStorage,
 let failure: { id: string; status: number } | null;
 let recategorized: boolean, abortMonth: (() => void) | null;
 let history: string[];
+let account: string;
 let customMonthCategories: ReturnType<typeof category>[] | null;
 const signal = () => new AbortController().signal;
 const connection = (owner = "owner") =>
@@ -74,7 +76,9 @@ beforeEach(() => {
   recategorized = false;
   abortMonth = null;
   history = dates(2025);
+  account = "private-user";
   customMonthCategories = null;
+  vi.stubGlobal("localStorage", null);
   vi.stubGlobal("sessionStorage", storage);
   vi.stubGlobal(
     "fetch",
@@ -95,7 +99,8 @@ beforeEach(() => {
         accounts: ["UNUSED_ACCOUNT"],
       });
       let data;
-      if (path === "/plans")
+      if (path === "/user") data = { user: { id: account } };
+      else if (path === "/plans")
         data = { plans: [plan("a"), plan("b")], default_plan: plan("a") };
       else if (path.endsWith("/categories"))
         data = {
@@ -170,9 +175,9 @@ describe("tab cache and request reuse", () => {
     ];
     const first = await connection().load("a", signal(), () => {}, false, now);
     const packed = new TabCache("owner", expiresAt, storage).read<{
-      activity: unknown[];
+      value: { activity: unknown[] };
     }>("plan.month.2025-01-01");
-    expect(packed?.activity).toEqual([
+    expect(packed?.value.activity).toEqual([
       ["Rent", 250],
       ["Food", 0],
     ]);
@@ -391,5 +396,180 @@ describe("tab cache and request reuse", () => {
       expiresAt,
     });
     expect(other.read("sample")).toBe(null);
+  });
+});
+
+describe("browser spending cache", () => {
+  const hour = 3600000;
+  let browser: MemoryStorage;
+  const monthKey = (id: string) => "sankey-yoy.month." + id;
+  const monthCalls = () => calls.filter((path) => path.includes("/months/"));
+  const load = (session: YnabSession, refresh = false) =>
+    session.load("a", signal(), () => {}, refresh);
+  let logins: number;
+  async function login(planId = "a") {
+    calls = [];
+    expiresAt = Date.now() + 2 * hour;
+    const session = connection("login-" + ++logins);
+    await session.load(planId, signal(), () => {});
+    return session;
+  }
+  beforeEach(() => {
+    browser = new MemoryStorage();
+    vi.stubGlobal("localStorage", browser);
+    history = [...dates(2025), ...dates(2026)];
+    logins = 0;
+  });
+
+  it("verifies the account and plan on reconnect and renews only older months", async () => {
+    const first = await login();
+    expect(browser.length).toBe(24);
+    const raw = Array.from({ length: browser.length }, (_, i) =>
+      browser.getItem(browser.key(i)!),
+    ).join();
+    expect(raw).not.toMatch(/private-user|fictional-token|login-1|UNUSED|87654321/);
+    const october = monthKey("2026-10-01");
+    const november = monthKey("2026-11-01");
+    const december = monthKey("2026-12-01");
+    const saved = [october, november, december].map((id) => browser.getItem(id));
+    vi.advanceTimersByTime(hour / 2);
+    calls = [];
+    await load(first);
+    expect(calls).toEqual([]);
+    expect(browser.getItem(october)).toEqual(saved[0]);
+    expireSession();
+    await login();
+    expect(calls.sort()).toEqual(["/plans", "/plans/a/categories", "/plans/a/months", "/user"]);
+    expect(browser.getItem(october)).not.toEqual(saved[0]);
+    expect(browser.getItem(november)).toEqual(saved[1]);
+    expect(browser.getItem(december)).toEqual(saved[2]);
+    vi.advanceTimersByTime(hour / 2);
+    await login();
+    expect(monthCalls().sort()).toEqual([
+      "/plans/a/months/2026-11-01",
+      "/plans/a/months/2026-12-01",
+    ]);
+  });
+
+  it("never resurrects expired history, even after successive logins", async () => {
+    await login();
+    for (const gap of [47, 47]) {
+      vi.advanceTimersByTime(gap * hour);
+      expect(readToken()).toBeNull();
+      await login();
+      expect(monthCalls()).toHaveLength(2);
+    }
+    vi.advanceTimersByTime(48 * hour);
+    await login();
+    expect(monthCalls()).toHaveLength(24);
+  });
+
+  it("enforces the hour in memory, on reload and on Refresh without polling", async () => {
+    const session = await login();
+    calls = [];
+    vi.advanceTimersByTime(hour - 1);
+    await load(session);
+    expect(calls).toEqual([]);
+    vi.advanceTimersByTime(1);
+    await load(session, true);
+    expect(calls.sort()).toEqual([
+      "/plans",
+      "/plans/a/months/2026-11-01",
+      "/plans/a/months/2026-12-01",
+    ]);
+    calls = [];
+    await load(connection("login-1"));
+    expect(calls).toEqual([]);
+  });
+
+  it("treats December as the previous month in January", async () => {
+    vi.setSystemTime(new Date(2027, 0, 2));
+    await login();
+    vi.advanceTimersByTime(hour);
+    await login();
+    expect(monthCalls()).toEqual(["/plans/a/months/2026-12-01"]);
+  });
+
+  it("keeps an existing one-hour limit when a month becomes historical", async () => {
+    vi.setSystemTime(new Date(2026, 11, 31, 23, 45));
+    await login();
+    vi.advanceTimersByTime(hour / 2);
+    await login();
+    expect(monthCalls()).toEqual([]);
+    vi.advanceTimersByTime(hour / 2);
+    await login();
+    expect(monthCalls()).toHaveLength(2);
+  });
+
+  it("does not share a plan between accounts, plans or revisions", async () => {
+    await login();
+    account = "another-user";
+    await login();
+    expect(monthCalls()).toHaveLength(24);
+    await login("b");
+    expect(monthCalls()).toHaveLength(24);
+    revision = "2026-12-12T12:01:00Z";
+    await login("b");
+    expect(monthCalls()).toHaveLength(24);
+    revision = undefined;
+    await login("b");
+    expect(monthCalls()).toHaveLength(24);
+    expect(browser.length).toBe(0);
+  });
+
+  it("does not reuse or extend a cached plan if identity verification fails", async () => {
+    await login();
+    const key = monthKey("2025-01-01");
+    const original = browser.getItem(key);
+    vi.advanceTimersByTime(3 * hour);
+    account = "";
+    await expect(login()).rejects.toThrow(/verify your account/);
+    expect(monthCalls()).toEqual([]);
+    expect(browser.getItem(key)).toBe(original);
+  });
+
+  it("prunes damaged and expired records on return without a token", async () => {
+    await login();
+    browser.setItem(monthKey("2025-01-01"), "invalid json");
+    vi.advanceTimersByTime(3 * hour);
+    expect(pruneMonths()).toBe(true);
+    expect(browser.length).toBe(21);
+    vi.advanceTimersByTime(45 * hour);
+    expect(pruneMonths()).toBe(false);
+    expect(browser.length).toBe(0);
+  });
+
+  it("distinguishes automatic expiry from explicit deletion and preserves unrelated data", async () => {
+    await login();
+    browser.setItem("other", "keep");
+    storage.setItem("other", "keep");
+    storage.setItem("sankey-yoy.token", JSON.stringify({ accessToken: "test", expiresAt }));
+    vi.advanceTimersByTime(2 * hour);
+    expect(readToken()).toBeNull();
+    expect(storage.length).toBe(1);
+    expect(pruneMonths()).toBe(true);
+    await login();
+    expect(monthCalls()).toHaveLength(2);
+    expect(clearSession()).toBe(true);
+    expect(browser.length).toBe(1);
+    expect(storage.length).toBe(1);
+    expect(browser.getItem("other")).toBe("keep");
+    await login();
+    expect(monthCalls()).toHaveLength(24);
+  });
+
+  it("falls back to the tab when persistent storage is full", async () => {
+    vi.spyOn(browser, "setItem").mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    const first = await login();
+    expect(first.cache.available).toBe(false);
+    expect(browser.length).toBe(0);
+    calls = [];
+    await load(connection("login-1"));
+    expect(calls).toEqual([]);
+    vi.advanceTimersByTime(hour);
+    await load(first);
+    expect(monthCalls()).toHaveLength(2);
   });
 });

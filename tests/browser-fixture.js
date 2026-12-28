@@ -85,7 +85,7 @@
     }, 100);
     return;
   }
-  const localStorageKeysBefore = Object.keys(localStorage).sort().join("|");
+  const savedMonths = () => Object.keys(localStorage).filter((key) => key.startsWith("sankey-yoy.month."));
   const requests = [];
   let png = null,
     csv = null;
@@ -96,7 +96,7 @@
     return original.call(URL, blob);
   };
   HTMLAnchorElement.prototype.click = function () {};
-  if (!sessionStorage.getItem("sankey-yoy.token"))
+  if (!sessionStorage.getItem("sankey-yoy.token") && !sessionStorage.getItem("fictional.reconnect"))
     sessionStorage.setItem(
       "sankey-yoy.token",
       JSON.stringify({
@@ -163,7 +163,8 @@
       failNextCheck = false;
       return new Response("{}", { status: 500 });
     }
-    if (url.endsWith("/plans"))
+    if (url.endsWith("/user")) data = { user: { id: "fictional-user" } };
+    else if (url.endsWith("/plans"))
       data = {
         plans: [
           plan,
@@ -222,11 +223,33 @@
   let tries = 0;
   let initialRetryRequests = null;
   const poll = setInterval(async () => {
+    if (params.has("reconnect") && document.querySelector(".connect")) {
+      clearInterval(poll);
+      const clear = [...document.querySelectorAll("button")].find((b) => b.textContent === "Clear saved data");
+      if (!clear || sessionStorage.getItem("sankey-yoy.token") || savedMonths().length !== 106 ||
+          requests.some((r) => r.url.includes("api.ynab.com")) || document.querySelector("#chart"))
+        return fail("Automatic expiry must hide the dashboard and preserve only older months");
+      if (document.querySelector(".fine").textContent !== 'Read-only access. Your spending summaries are cached in this browser for up to 2 days. Click "Disconnect" to clear all saved data. Privacy')
+        return fail("Connection screen retention notice");
+      if (sessionStorage.getItem("fictional.reconnect") === "clear") {
+        clear.click();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        if (savedMonths().length || clear.isConnected) return fail("Clear saved data after expiry");
+        document.documentElement.dataset.checkResult = "PASS expiry, reconnect, reuse and deletion";
+      } else {
+        sessionStorage.setItem("sankey-yoy.state", JSON.stringify({ value: "return", created: Date.now() }));
+        sessionStorage.setItem("fictional.reconnect", "connected");
+        history.replaceState(null, "", "/check.html?reconnect#access_token=second-fictional-token&token_type=bearer&expires_in=7200&state=return");
+        location.reload();
+      }
+      return;
+    }
     if (params.has("render-error")) {
       if (document.querySelector(".recovery")) {
         clearInterval(poll);
         const ok =
           document.body.textContent.includes("The dashboard could not open") &&
+          document.querySelector(".recovery button")?.textContent === "Disconnect and clear data" &&
           !document.body.textContent.includes("invalid-private-value");
         document.body.insertAdjacentHTML(
           "afterbegin",
@@ -270,6 +293,29 @@
     };
     try {
       const $ = (id) => document.getElementById(id);
+      if (params.has("shared-cache") || params.has("disconnect-peer")) {
+        check(savedMonths().length === 108, "Loaded shared spending cache");
+        if (params.has("disconnect-peer")) {
+          [...document.querySelectorAll("button")].find((b) => b.textContent === "Disconnect and clear data").click();
+        } else {
+          document.documentElement.dataset.checkResult = "PASS shared browser cache and cross-tab logout";
+        }
+        return;
+      }
+      if (params.has("reconnect")) {
+        const returning = sessionStorage.getItem("fictional.reconnect") === "connected";
+        const months = requests.filter((r) => r.url.includes("/months/"));
+        check(savedMonths().length === 108, "Nine years stored");
+        if (returning) {
+          check(months.length === 2 && months.every((r) => /2026-(11|12)-01$/.test(r.url)), "Only recent months fetched after reconnect");
+          check(requests.some((r) => r.url.endsWith("/user")) && requests.some((r) => r.url.endsWith("/plans")), "Fresh account and plan check");
+        }
+        sessionStorage.setItem("fictional.clock-start", String(started - 3 * 3600000));
+        sessionStorage.setItem("fictional.reconnect", returning ? "clear" : "expired");
+        history.replaceState(null, "", "/check.html?reconnect");
+        location.reload();
+        return;
+      }
       const selectedYears = () => [...document.querySelectorAll("[data-year]")].filter((input) => input.checked);
       if (params.has("comparison")) {
         const rows = () => [...$("comparison-rows").rows];
@@ -593,8 +639,9 @@
       );
       HTMLCanvasElement.prototype.toBlob = toBlob;
       check(
-        Object.keys(localStorage).sort().join("|") === localStorageKeysBefore,
-        "No new localStorage entries",
+        savedMonths().length === 108 && Object.keys(localStorage).length === 108 &&
+          !/fictional-test-token|fictional-user|fictional-plan|Fictional household|€777/.test(JSON.stringify(localStorage)),
+        "Only monthly summaries persist across logins",
       );
       check(
         [...requests].every((r) => r.method === "GET"),
@@ -752,8 +799,8 @@
           !Object.keys(sessionStorage).some((key) =>
             key.startsWith("sankey-yoy.cache."),
           ) &&
-          !document.querySelector("#chart"),
-        "Disconnect erases session and chart",
+          !document.querySelector("#chart") && !savedMonths().length,
+        "Disconnect erases session, browser summaries and chart",
       );
       check(document.querySelector('.connect-actions a[href="/example"]')?.textContent === "Try Demo", "The main page links to the public demo");
       sessionStorage.removeItem("fictional.reload-check");

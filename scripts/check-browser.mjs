@@ -64,7 +64,7 @@ try {
   });
 
   for (const width of [1440, 390]) {
-    for (const scenario of ["", "initial-failure", "storage-failure", "currency=JPY", "blocked-storage", "render-error", "comparison", "comparison&preview", "runner-failure", "example", "example-blocked-storage"]) {
+    for (const scenario of ["", "reconnect", "shared-cache", "initial-failure", "storage-failure", "currency=JPY", "blocked-storage", "render-error", "comparison", "comparison&preview", "runner-failure", "example", "example-blocked-storage"]) {
       const { browserContextId } = await call("Target.createBrowserContext");
       try {
         const { targetId } = await call("Target.createTarget", { url: "about:blank", browserContextId });
@@ -95,6 +95,21 @@ try {
         const label = `${width}px · ${scenario || "reload, exports, refresh and disconnect"}`;
         if (scenario === "runner-failure") assert.equal(result, "FAILED Uncaught Error: Fictional uncaught error", label);
         else assert.match(result || "TIMEOUT", /^PASS /, `${label}: ${result || "no result within 20 seconds"}`);
+        if (scenario === "shared-cache") {
+          // A separate tab has its own token and shares the browser cache.
+          await call("Target.createTarget", { url: base + "/check.html?disconnect-peer", browserContextId });
+          let cleared = false;
+          for (let attempt = 0; attempt < 100 && !cleared; attempt++) {
+            await delay(100);
+            const state = await call("Runtime.evaluate", {
+              expression: `!!document.querySelector(".connect") && !document.querySelector("#chart") &&
+                !sessionStorage.getItem("sankey-yoy.token") && !Object.keys(localStorage).some(k => k.startsWith("sankey-yoy."))`,
+              returnByValue: true,
+            }, sessionId);
+            cleared = state.result.value;
+          }
+          assert(cleared, "Disconnect in another tab must clear the chart, token and shared summaries");
+        }
         if (scenario === "comparison&preview") {
           const setup = await call("Runtime.evaluate", {
             expression: `document.querySelector('.skip').focus(); document.querySelectorAll('a,button,input,select,[tabindex="0"]').length`, returnByValue: true,

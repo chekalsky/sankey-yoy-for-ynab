@@ -91,14 +91,17 @@ export class TabCache {
   }
 }
 
-export async function openTabCache(token: Token) {
-  // Bind entries to the authorization without duplicating its bearer token.
+export async function fingerprint(value: string) {
   const digest = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode(token.accessToken),
+    new TextEncoder().encode(value),
   );
-  const owner = Array.from(new Uint8Array(digest), (byte) =>
+  return Array.from(new Uint8Array(digest), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
-  return new TabCache(owner, token.expiresAt);
+}
+
+export async function openTabCache(token: Token) {
+  // Bind entries to the authorization without duplicating its bearer token.
+  return new TabCache(await fingerprint(token.accessToken), token.expiresAt);
 }
