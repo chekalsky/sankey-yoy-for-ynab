@@ -34,7 +34,7 @@
   );
   if (params.has("runner-failure")) throw Error("Fictional uncaught error");
   if (params.has("render-error")) {
-    // Fail during mount even when the default percentage view never formats money.
+    // Fail during mount regardless of the display mode.
     Intl.Segmenter = class {
       constructor() {
         throw Error("Fictional render failure");
@@ -293,6 +293,16 @@
     };
     try {
       const $ = (id) => document.getElementById(id);
+      const reloaded = sessionStorage.getItem("fictional.reload-check") === "ready";
+      if (!reloaded) {
+        check(
+          $("amounts").getAttribute("aria-pressed") === "true" &&
+            $("percent").getAttribute("aria-pressed") === "false" &&
+            $("chart").querySelector("svg")?.getAttribute("aria-label")?.includes("Amounts in " + currency) &&
+            document.querySelector(".app-nav select").textContent.includes("1 234,56 EUR"),
+          "A fresh login shows amounts in the chart and plan selector",
+        );
+      }
       if (params.has("shared-cache") || params.has("disconnect-peer")) {
         check(savedMonths().length === 108, "Loaded shared spending cache");
         if (params.has("disconnect-peer")) {
@@ -328,6 +338,7 @@
         check(document.querySelector("a").classList.contains("skip"), "Keyboard navigation reaches the comparison skip link first");
         check($("comparison-from").value === "2025" && $("comparison-to").value === "2026", "Comparison defaults to the last displayed pair");
         check(!$("comparison-warning").hidden, "Partial comparisons are labelled");
+        $("percent").click();
         $("categories").click();
         check(names().join("|") === "🏡 Home|✈️ Travel|🍎 Food|Refund", "Table always ranks absolute share changes and keeps money hidden");
         check(!$("comparison-order") && !document.querySelector(".changes-overview") && !$("comparison-note"), "The table has no order selector or separate changes summary");
@@ -388,11 +399,8 @@
         document.body.prepend(banner);
         return;
       }
-      const reloaded =
-        sessionStorage.getItem("fictional.reload-check") === "ready";
       if (params.has("storage-failure")) {
         if (!reloaded) {
-          $("amounts").click();
           check(
             sessionStorage.getItem("sankey-yoy.cache.display").includes('"amounts"'),
             "Amount preference was persisted before storage failed",

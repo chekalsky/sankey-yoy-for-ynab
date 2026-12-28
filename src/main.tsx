@@ -327,7 +327,10 @@ function App() {
       session.current = connection;
       let display = cache.read<string>("display");
       if (display !== "amounts" && display !== "percent") {
-        display = "percent";
+        // A missing preference on a returning tab can mean a failed save.
+        // Only show amounts by default on a fresh authorization.
+        const fresh = display === null && !cache.read("catalog") && cache.available;
+        display = fresh ? "amounts" : "percent";
         cache.write("display", display);
       }
       setHideAmounts(display === "percent");

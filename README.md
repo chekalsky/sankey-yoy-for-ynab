@@ -11,7 +11,7 @@ Compare your YNAB spending across years in a Sankey chart. Follow a category fro
 - Compare selected calendar years, using category groups or individual categories.
 - Search, include or exclude categories, and quickly exclude savings.
 - Keep YNAB’s category order, names and emojis.
-- Switch between amounts and percentages. Your view is remembered within the same authorized tab.
+- Start in Amounts mode or switch to Percentages. Your choice is remembered within the same authorized tab.
 - Inspect values with mouse or keyboard tooltips, and download CSV or PNG files.
 - Compare two displayed years in a table with the largest changes first.
 
