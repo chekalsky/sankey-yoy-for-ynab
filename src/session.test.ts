@@ -238,6 +238,23 @@ describe("tab cache and request reuse", () => {
     await session.load("a", signal(), () => {}, true, now);
     expect(calls).toHaveLength(15);
   });
+  it("reports cached and newly loaded months in calendar order for each year", async () => {
+    history = ["2026-03-01", ...dates(2025), "2026-01-01"];
+    await connection().load("a", signal(), () => {}, false, now);
+    new TabCache("owner", expiresAt, storage).clear("plan.month.2026-01-01");
+
+    const progress = vi.fn();
+    await connection().load("a", signal(), progress, false, now);
+    const complete = { year: 2025, months: Array(12).fill(true) };
+    expect(progress).toHaveBeenNthCalledWith(1, [
+      complete,
+      { year: 2026, months: [false, true] },
+    ]);
+    expect(progress).toHaveBeenLastCalledWith([
+      complete,
+      { year: 2026, months: [true, true] },
+    ]);
+  });
   it("resumes only missing months after an interrupted load and page reload", async () => {
     failure = { id: "2025-05-01", status: 500 };
     await expect(

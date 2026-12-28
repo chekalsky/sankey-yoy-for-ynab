@@ -12,6 +12,7 @@ import { MonthCache, pruneMonths, type CachedMonth } from "./month-cache";
 import { fingerprint, TabCache } from "./session-cache";
 
 type Catalog = { plans: Plan[]; defaultPlanId: string };
+export type YearProgress = { year: number; months: boolean[] };
 type PlanCache = {
   plan: Plan;
   groups: Group[];
@@ -167,7 +168,7 @@ export class YnabSession {
   async load(
     planId: string,
     signal: AbortSignal,
-    progress: (rows: string[]) => void,
+    progress: (rows: YearProgress[]) => void,
     refresh = false,
     now = new Date(),
   ) {
@@ -308,12 +309,17 @@ export class YnabSession {
         });
       }
     }
+    // Keep each mark in calendar order even when requests finish out of order.
+    const byYear = years.map((year) => ({
+      year,
+      ids: required.filter((id) => id.startsWith(year + "-")).sort(),
+    }));
     const update = () =>
       progress(
-        years.map((year) => {
-          const ids = required.filter((id) => id.startsWith(String(year)));
-          return `${year} · ${ids.filter((id) => months.has(id)).length}/${ids.length} months`;
-        }),
+        byYear.map(({ year, ids }) => ({
+          year,
+          months: ids.map((id) => months.has(id)),
+        })),
       );
     update();
     await loadMonths(

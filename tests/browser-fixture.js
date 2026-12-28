@@ -140,6 +140,9 @@
   let failNextCheck =
     params.has("initial-failure") &&
     !sessionStorage.getItem("fictional.reload-check");
+  let updating = false;
+  let resumeMonths;
+  const pendingMonths = new Promise((resolve) => { resumeMonths = resolve; });
   window.fetch = async (input, options) => {
     const url = String(input);
     requests.push({ url, method: options?.method || "GET" });
@@ -153,7 +156,7 @@
       name: "Fictional household | 1 234,56 EUR",
       first_month: "2018-01-01",
       last_month: "2026-12-01",
-      last_modified_on: "2026-12-01T10:00:00Z",
+      last_modified_on: updating ? "2026-12-13T10:00:00Z" : "2026-12-01T10:00:00Z",
       currency_format: {
         iso_code: currency,
         decimal_digits: 2,
@@ -204,6 +207,7 @@
     else if (url.includes("/months/")) {
       const month = url.split("/").at(-1),
         factor = Number(month.slice(0, 4)) - 2017;
+      if (updating && month >= "2022-06-01") await pendingMonths;
       data = {
         month: {
           month,
@@ -291,6 +295,14 @@
       if (!ok) throw Error(message);
       count++;
     };
+    const waitForLayout = async (ready) => {
+      const deadline = performance.now() + 3000;
+      while (!ready()) {
+        if (performance.now() >= deadline) return false;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      return true;
+    };
     try {
       const $ = (id) => document.getElementById(id);
       const reloaded = sessionStorage.getItem("fictional.reload-check") === "ready";
@@ -302,6 +314,30 @@
             document.querySelector(".app-nav select").textContent.includes("1 234,56 EUR"),
           "A fresh login shows amounts in the chart and plan selector",
         );
+      }
+      if (params.has("progress")) {
+        $("categories").click();
+        updating = true;
+        const chooser = document.querySelector(".app-nav select");
+        check(chooser.labels[0]?.textContent.trim().startsWith("Plan"), "The chooser has a plan label");
+        const refresh = [...document.querySelectorAll("button")].find((b) => b.textContent === "Refresh");
+        refresh.click();
+        await waitForLayout(() => document.querySelector('[role="progressbar"][aria-valuenow="53"]'));
+        const indicator = document.querySelector('[role="progressbar"]');
+        check(refresh.disabled && !chooser.disabled, "Only the pending refresh is disabled");
+        check(indicator?.getAttribute("aria-valuetext") === "53 of 108 months loaded", "Exact spending progress");
+        check(document.querySelectorAll(".progress-months .loaded").length === 53, "One filled mark per loaded month");
+        check(document.querySelectorAll(".progress-years .complete").length === 4, "Four complete years");
+        check(document.documentElement.scrollWidth <= innerWidth + 1, "Progress fits the viewport");
+        if (params.has("hold")) return;
+        $("percent").click();
+        check($("percent").getAttribute("aria-pressed") === "true", "The saved chart stays interactive");
+        check(await waitForLayout(() => !chooser.textContent.includes("EUR")), "The chooser hides amounts during refresh");
+        resumeMonths();
+        await waitForLayout(() => !refresh.disabled);
+        check(!refresh.disabled && !indicator.isConnected && $("percent").getAttribute("aria-pressed") === "true", "Finishing keeps the current view");
+        document.documentElement.dataset.checkResult = "PASS spending progress and saved view";
+        return;
       }
       if (params.has("shared-cache") || params.has("disconnect-peer")) {
         check(savedMonths().length === 108, "Loaded shared spending cache");
@@ -511,14 +547,6 @@
         );
       };
       checkSummaries();
-      const waitForLayout = async (ready) => {
-        const deadline = performance.now() + 3000;
-        while (!ready()) {
-          if (performance.now() >= deadline) return false;
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-        return true;
-      };
       const originalColumns = $("cards").style.gridTemplateColumns;
       const originalWidth = $("chart-scroll").clientWidth;
       $("chart-scroll").style.width = "180px";

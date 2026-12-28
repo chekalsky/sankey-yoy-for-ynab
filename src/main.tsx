@@ -11,7 +11,8 @@ import {
 import { ApiError } from "./api";
 import { type Plan, type ChartData } from "./data";
 import { openTabCache, type TabCache } from "./session-cache";
-import { YnabSession } from "./ynab-session";
+import { YnabSession, type YearProgress } from "./ynab-session";
+import { SpendingProgress } from "./SpendingProgress";
 import { pruneMonths } from "./month-cache";
 import { canSaveSession, DISCONNECT_KEY } from "./browser-storage";
 import { privateLabel } from "./privacy";
@@ -207,12 +208,24 @@ function Dashboard({
     </div>
   );
 }
+function DashboardBrand() {
+  return (
+    <a className="dashboard-brand" href="/">
+      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+        <path fill="currentColor" d="M1 3h4c9 0 10 12 18 12h4v9h-4C13 24 13 12 5 12H1z" />
+        <path fill="#79a8ff" d="M1 15h4c6 0 7 8 13 10H1zM10 3h17v9h-4C17 12 16 5 10 3Z" />
+      </svg>
+      <span>Sankey YoY <span>for YNAB</span></span>
+    </a>
+  );
+}
+
 function Example() {
   return (
     <>
-      <header className="app-nav">
+      <header className="app-nav example-nav">
         <a className="skip" href="#workspace">Skip to comparison</a>
-        <a href="/">Sankey YoY for YNAB</a>
+        <DashboardBrand />
         <span className="example-label">Fictional household</span>
         <nav><a href="/">Back to app</a><a href="/privacy">Privacy</a></nav>
       </header>
@@ -232,7 +245,7 @@ function App() {
   const [error, setError] = useState(callbackError || "");
   const [busy, setBusy] = useState(false);
   const [data, setData] = useState<ChartData | null>(null);
-  const [progress, setProgress] = useState<string[]>([]);
+  const [progress, setProgress] = useState<YearProgress[]>([]);
   const [retry, setRetry] = useState(0);
   const session = useRef<YnabSession | null>(null);
   const refreshRequested = useRef(false);
@@ -469,33 +482,46 @@ function App() {
     <>
       <header className="app-nav">
         {data && <a className="skip" href="#workspace">Skip to comparison</a>}
-        <a href="/">Sankey YoY for YNAB</a>
-        <label>
-          Plan{" "}
+        <DashboardBrand />
+        <label className="plan-chooser">
+          <span>Plan</span>
           <select
+            disabled={!plans.length}
             value={planId}
             onChange={(e) => {
               request.current?.abort();
               setData(null);
+              setProgress([]);
               setPlanId(e.target.value);
             }}
           >
+            {!plans.length && <option value="">{busy ? "Loading plans…" : "No plan selected"}</option>}
             {plans.map((plan) => (
               <option key={plan.id} value={plan.id}>
                 {privateLabel(plan.name, hideAmounts)}
               </option>
             ))}
           </select>
+          <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="m3.5 6 4.5 4.5L12.5 6" />
+          </svg>
         </label>
-        <nav>
+        <button
+          className="refresh-plan"
+          onClick={() => retryLoading(true)}
+          disabled={busy || rateLimitUntil > Date.now()}
+        >
+          <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M17 3v5h-5M3 17v-5h5M3.3 7A7.2 7.2 0 0 1 17 8M3 12a7.2 7.2 0 0 0 13.7 1" />
+          </svg>
+          Refresh
+        </button>
+        <nav aria-label="Account">
           <a href="/privacy">Privacy</a>
-          <button
-            onClick={() => retryLoading(true)}
-            disabled={busy || rateLimitUntil > Date.now()}
-          >
-            Refresh
-          </button>
           <button onClick={() => endSession(true)}>
+            <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M8 3H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h4m6-11 4 4-4 4M8 10h10" />
+            </svg>
             Disconnect and clear data
           </button>
         </nav>
@@ -514,20 +540,7 @@ function App() {
           </button>
         </div>
       )}
-      {busy && (
-        <section className="loading" role="status">
-          <p>
-            {data
-              ? "Checking for changes… Your saved view remains available."
-              : "Loading annual category summaries…"}
-          </p>
-          <ul>
-            {progress.map((p) => (
-              <li key={p}>{p}</li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {busy && <SpendingProgress years={progress} refreshing={!!data} />}
       {data && (
         <>
           {!cacheAvailable && (
