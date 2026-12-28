@@ -233,7 +233,7 @@
       if (!clear || sessionStorage.getItem("sankey-yoy.token") || savedMonths().length !== 106 ||
           requests.some((r) => r.url.includes("api.ynab.com")) || document.querySelector("#chart"))
         return fail("Automatic expiry must hide the dashboard and preserve only older months");
-      if (document.querySelector(".fine").textContent !== 'Read-only access. Your spending summaries are cached in this browser for up to 2 days. Click "Disconnect" to clear all saved data. Privacy')
+      if (document.querySelector(".fine").textContent !== 'Read-only access. Your data is cached in this browser for up to 2 days to avoid rate-limiting from YNAB. Click "Disconnect" anytime to forget all data. Privacy')
         return fail("Connection screen retention notice");
       if (sessionStorage.getItem("fictional.reconnect") === "clear") {
         clear.click();

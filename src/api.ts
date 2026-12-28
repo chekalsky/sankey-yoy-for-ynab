@@ -5,7 +5,7 @@ export class ApiError extends Error {
   ) {
     super(
       status === 429
-        ? `YNAB request limit reached. Resume after ${new Date(retryAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. The app will reuse any months still in the cache.`
+        ? `YNAB request limit reached. Resume after ${new Date(retryAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`
         : status === 401
           ? "Your YNAB connection expired. Reconnect to continue."
           : "YNAB could not complete this request. Retry to load missing months.",

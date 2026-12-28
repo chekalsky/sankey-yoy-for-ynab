@@ -65,9 +65,8 @@ function Privacy() {
         requests read-only OAuth access to your YNAB user ID, plan list,
         category groups and categories, monthly category activity, and currency
         settings. Monthly API responses also contain assigned amounts,
-        balances, and notes. We
-        discard these unused fields. We do not request the transaction register
-        or write changes to YNAB.
+        balances, and notes. We discard these unused fields. We do not request
+        the transaction register and never write changes to YNAB.
       </p>
       <h2>Local processing and retention</h2>
       <p>
@@ -101,7 +100,7 @@ function Privacy() {
       <p>
         Cloudflare Pages serves the static application and receives ordinary
         website requests, including network metadata such as an IP address.
-        Financial data and access tokens are not sent to the app host.
+        Financial data and access tokens are never sent to the app host.
         Cloudflare currently adds browser network-error reporting headers;
         connectivity reports can include request URLs and timings. The app
         itself includes no analytics, advertising, tracking pixels, or remote
@@ -425,10 +424,10 @@ function App() {
               />
             </a>
           </div>
-          <h1>See how your spending changes over the years.</h1>
+          <h1>Explore how your spending changed over the years.</h1>
           <p>
-            Compare your categories across calendar years. Your browser reads
-            your YNAB plan and builds the chart locally.
+            Compare your spending categories across years. Your data stays in
+            your browser and is never uploaded anywhere.
           </p>
           <Preview />
           {error && (
@@ -450,7 +449,7 @@ function App() {
                 }
               }}
             >
-              {configReady ? "Connect to YNAB" : "Loading connection…"}
+              {configReady ? "Connect to YNAB" : "Connecting…"}
             </button>
             <a className="example-link" href="/example">Try Demo</a>
             {hasSavedData && (
@@ -458,8 +457,9 @@ function App() {
             )}
           </div>
           <p className="fine">
-            Read-only access. Your spending summaries are cached in this browser
-            for up to 2 days. Click "Disconnect" to clear all saved data.{" "}
+            Read-only access. Your data is cached in this browser for up to 2
+            days to avoid rate-limiting from YNAB. Click "Disconnect" anytime
+            to forget all data.{" "}
             <a href="/privacy">Privacy</a>
           </p>
           {!storageReady && (
