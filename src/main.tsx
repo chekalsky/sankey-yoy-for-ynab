@@ -141,7 +141,6 @@ function Preview() {
       className="preview"
       aria-label="Fictional demo of category spending across three years"
     >
-      <figcaption>Fictional household · 12 categories · 3 groups</figcaption>
       <svg viewBox="0 0 640 260" role="img">
         <g fill="#007f86" opacity=".24">
           <path d="M30 50C200 50 200 65 320 65S480 45 600 45V120C480 120 450 140 320 140S180 130 30 130Z" />
@@ -208,13 +207,10 @@ function Dashboard({
     </div>
   );
 }
-function DashboardBrand() {
+function AppBrand() {
   return (
-    <a className="dashboard-brand" href="/">
-      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
-        <path fill="currentColor" d="M1 3h4c9 0 10 12 18 12h4v9h-4C13 24 13 12 5 12H1z" />
-        <path fill="#79a8ff" d="M1 15h4c6 0 7 8 13 10H1zM10 3h17v9h-4C17 12 16 5 10 3Z" />
-      </svg>
+    <a className="app-brand" href="/">
+      <img src="/favicon.svg" width="28" height="28" alt="" />
       <span>Sankey YoY <span>for YNAB</span></span>
     </a>
   );
@@ -225,7 +221,7 @@ function Example() {
     <>
       <header className="app-nav example-nav">
         <a className="skip" href="#workspace">Skip to comparison</a>
-        <DashboardBrand />
+        <AppBrand />
         <span className="example-label">Fictional household</span>
         <nav><a href="/">Back to app</a><a href="/privacy">Privacy</a></nav>
       </header>
@@ -420,9 +416,7 @@ function App() {
       <>
         <main className="connect">
           <div className="landing-brand">
-            <a className="brand" href="/">
-              Sankey YoY for YNAB
-            </a>
+            <AppBrand />
             <a href="https://api.ynab.com">
               <img
                 src="/works-with-ynab.svg"
@@ -482,7 +476,7 @@ function App() {
     <>
       <header className="app-nav">
         {data && <a className="skip" href="#workspace">Skip to comparison</a>}
-        <DashboardBrand />
+        <AppBrand />
         <label className="plan-chooser">
           <span>Plan</span>
           <select
