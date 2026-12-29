@@ -1,3 +1,5 @@
+import { flowNodes, ribbonPath } from "./flow";
+import { spendingSVG } from "./png";
 import { privateLabel, csvLabel } from "./privacy";
 import { restoreView } from "./view";
 import { annualItems, categoryShare, changesBetween, spendingChange as delta } from "./comparison";
@@ -248,9 +250,9 @@ export function mountDashboard(host, DATA, preferences = {}) {
     $("export-png").textContent = "Export PNG";
     controls();
     syncFilters();
-    const shown = visibleYears(),
-      items = displayItems(),
-      totals = years.map((_, i) => items.reduce((s, r) => s + r.values[i], 0));
+    const items = displayItems();
+    const series = chartSeries(items);
+    const { shown, totals } = series;
     const [a, b] = bounds(),
       periodLabel = months[a] + "–" + months[b],
       width = $("chart-scroll").clientWidth || 1120,
@@ -285,7 +287,7 @@ export function mountDashboard(host, DATA, preferences = {}) {
       base >= 0
         ? `Year totals: ${years[base]} = 100%`
         : "Select a complete year to use as the 100% baseline.";
-    renderChart(items, columns === years.length && shown.length === years.length);
+    renderChart(series, columns === years.length && shown.length === years.length);
     renderComparison(items, totals);
     $("download").disabled = !shown.length;
     $("export-png").disabled = !$("chart").querySelector("svg");
@@ -347,12 +349,17 @@ export function mountDashboard(host, DATA, preferences = {}) {
     $("comparison-totals").innerHTML = `<tr role="row"><th scope="row">${percent ? "Year total" : "Selected spending"}</th><td role="cell" data-label="${comparisonFrom}">${esc(totalText(total, previous))}</td><td role="cell" data-label="${comparisonTo}">${esc(totalText(total, current))}</td><td role="cell" data-label="${percent ? "Total growth" : changeLabel}" class="${overall.cls}">${esc(percent ? overall.text : signed(overall.difference))}<span class="change-amount">${percent ? "Total growth" : esc(overall.text)}</span></td></tr>`;
   }
 
-  function renderChart(items, alignedYears) {
+  function chartSeries(items) {
+    const shown = visibleYears(),
+      indices = shown.map((y) => years.indexOf(y)),
+      active = items.filter((r) => indices.some((i) => r.values[i] > 0)),
+      totals = years.map((_, i) => items.reduce((sum, r) => sum + r.values[i], 0));
+    return { shown, indices, active, totals };
+  }
+
+  function renderChart({ shown, indices, active, totals }, alignedYears) {
     $("chart-panel").classList.remove("has-hover");
     hideTooltip();
-    const shown = visibleYears(),
-      indices = shown.map((y) => years.indexOf(y));
-    const active = items.filter((r) => indices.some((i) => r.values[i] > 0));
     if (!shown.length || !active.length) {
       $("chart-workspace").style.minWidth = "0";
       $("chart").style.minWidth = "0";
@@ -376,32 +383,10 @@ export function mountDashboard(host, DATA, preferences = {}) {
     $("chart").style.minWidth = "0";
     $("chart").classList.toggle("chart-dense", dense);
     $("chart").classList.toggle("chart-tight", tight);
-    const chartValues = active.map((r) =>
-        indices.map((i) => Math.max(0, r.values[i])),
-      ),
-      positiveTotals = indices.map((_, k) =>
-        chartValues.reduce((sum, values) => sum + values[k], 0),
-      ),
-      scale =
-        (H -
-          top -
-          32 -
-          labelSpacing * active.length -
-          gap * (active.length - 1)) /
-        Math.max(1, ...positiveTotals),
-      totals = years.map((_, i) =>
-        items.reduce((sum, r) => sum + r.values[i], 0),
-      );
-    const nodes = indices.map((i, k) => {
-      let y = top;
-      return active.map((r, j) => {
-        const h = chartValues[j][k] * scale;
-        const center = y + labelSpacing / 2 + h / 2,
-          n = { y: y + labelSpacing / 2, h, center, label: center };
-        y += labelSpacing + h + gap;
-        return n;
-      });
-    });
+    const nodes = flowNodes(
+      active, indices, top + labelSpacing / 2, labelSpacing + gap,
+      H - top - 32 - labelSpacing * active.length - gap * (active.length - 1),
+    );
 
     let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Sankey comparison of selected ${state.level === "groups" ? "category groups" : "categories"} across ${shown.join(", ")}. ${state.display === "percent" ? "Category values are percentages of each year’s selected total." : `Amounts in ${esc(DATA.currency)}.`}">`;
     if (!alignedYears)
@@ -413,10 +398,9 @@ export function mountDashboard(host, DATA, preferences = {}) {
         const a = nodes[k][j],
           b = nodes[k + 1][j],
           x1 = xs[k] + nodeWidth,
-          x2 = xs[k + 1],
-          bend = (x2 - x1) * 0.48;
+          x2 = xs[k + 1];
         if (!a.h && !b.h) return;
-        svg += `<path class="ribbon" data-item="${j}" fill="${colors[r.group]}" d="M${x1},${a.y} C${x1 + bend},${a.y} ${x2 - bend},${b.y} ${x2},${b.y} L${x2},${b.y + b.h} C${x2 - bend},${b.y + b.h} ${x1 + bend},${a.y + a.h} ${x1},${a.y + a.h}Z"/>`;
+        svg += `<path class="ribbon" data-item="${j}" fill="${colors[r.group]}" d="${ribbonPath(a, b, x1, x2)}"/>`;
       });
     shown.forEach((year, k) =>
       active.forEach((r, j) => {
@@ -442,7 +426,7 @@ export function mountDashboard(host, DATA, preferences = {}) {
               : name,
           amount = categoryText(r, i, totals),
           labelAmount = categoryText(r, i, totals, tight);
-        svg += `<g class="node" tabindex="0" data-item="${j}" role="img" aria-label="${esc(clean(r.name))}, ${year}: ${esc(amount)}"><title>${esc(clean(r.name))} — ${year}: ${esc(amount)}</title>${n.h ? `<rect x="${x}" y="${n.y}" width="${nodeWidth}" height="${n.h}" rx="1" fill="${colors[r.group]}"/>` : ""}${Math.abs(n.label - n.center) > 8 ? `<path class="leader" d="M${x + nodeWidth},${n.center}L${x + textOffset - 4},${n.label}"/>` : ""}${k === 0 ? `<text class="category-name" x="${x + textOffset}" y="${n.label - 1}">${esc(short)}</text>` : ""}<text class="value" x="${x + textOffset}" y="${n.label + (k === 0 ? 13 : 4)}">${esc(labelAmount)}</text></g>`;
+        svg += `<g class="node" tabindex="0" data-item="${j}" role="img" aria-label="${esc(clean(r.name))}, ${year}: ${esc(amount)}"><title>${esc(clean(r.name))} — ${year}: ${esc(amount)}</title>${n.h ? `<rect x="${x}" y="${n.y}" width="${nodeWidth}" height="${n.h}" rx="1" fill="${colors[r.group]}"/>` : ""}${k === 0 ? `<text class="category-name" x="${x + textOffset}" y="${n.center - 1}">${esc(short)}</text>` : ""}<text class="value" x="${x + textOffset}" y="${n.center + (k === 0 ? 13 : 4)}">${esc(labelAmount)}</text></g>`;
       }),
     );
     svg += "</svg>";
@@ -503,54 +487,26 @@ export function mountDashboard(host, DATA, preferences = {}) {
     hideTooltip();
   }
   function pngSVG() {
-    const source = $("chart").querySelector("svg");
-    if (!source) return null;
-    const copy = source.cloneNode(true),
-      originals = [source, ...source.querySelectorAll("*")],
-      copies = [copy, ...copy.querySelectorAll("*")];
-    originals.forEach((element, i) => {
-      const style = getComputedStyle(element);
-      for (const property of [
-        "fill",
-        "stroke",
-        "stroke-width",
-        "stroke-linecap",
-        "stroke-linejoin",
-        "font-family",
-        "font-size",
-        "font-weight",
-        "letter-spacing",
-        "opacity",
-      ])
-        copies[i].style.setProperty(property, style.getPropertyValue(property));
+    const { shown, indices, active, totals } = chartSeries(displayItems());
+    if (!active.length) return null;
+    const total = { values: totals, present: years.map(() => true) };
+    return spendingSVG({
+      level: state.level,
+      currency: state.display === "amounts" ? DATA.currency : null,
+      columns: shown.map((year, k) => ({
+        year,
+        index: indices[k],
+        partial: DATA.partialYears.includes(year),
+        total: totals[indices[k]],
+        label: totalText(total, indices[k]),
+      })),
+      items: active,
+      colors,
+      format: (item, i) => categoryText(item, i, totals),
     });
-    copy.querySelectorAll(".ribbon").forEach((e) => (e.style.opacity = ".27"));
-    copy.querySelectorAll(".node").forEach((e) => (e.style.opacity = "1"));
-    copy.querySelectorAll(".year-heading").forEach((e) => e.remove());
-    const [, , width, height] = source
-        .getAttribute("viewBox")
-        .split(" ")
-        .map(Number),
-      shown = visibleYears(),
-      [a, b] = bounds(),
-      column = width / shown.length,
-      pad = column < 95 ? 6 : column < 170 ? 12 : 28;
-    const items = displayItems(),
-      totals = years.map((_, i) =>
-        items.reduce((sum, r) => sum + r.values[i], 0),
-      );
-    const headings = shown
-      .map(
-        (year, k) =>
-          `<text x="${32 + pad + k * column}" y="72" font-size="13">${year}${DATA.partialYears.includes(year) ? (column < 170 ? "*" : " · partial year") : ""}</text><text x="${32 + pad + k * column}" y="100" font-size="${column < 95 ? 11 : column < 170 ? 15 : 20}" font-weight="600">${esc(totalText({ values: totals, present: years.map(() => true) }, years.indexOf(year), column < 95))}</text>`,
-      )
-      .join("");
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width + 64}" height="${height + 152}" viewBox="0 0 ${width + 64} ${height + 152}" font-family="Arial, sans-serif" fill="#172b44"><rect width="100%" height="100%" fill="white"/><text x="32" y="28" font-size="12" fill="#586a80">${esc(months[a] + "–" + months[b])} · ${state.level === "groups" ? "Category groups" : "Categories"} · ${state.display === "percent" ? "% of year total" : DATA.currency}</text><text x="32" y="48" font-size="11" fill="#586a80">${esc([state.display === "percent" ? (baselineIndex() >= 0 ? "Year totals: " + years[baselineIndex()] + " = 100%" : "No complete baseline year") : "", shown.some((y) => DATA.partialYears.includes(y)) ? "*Current year: partial data" : ""].filter(Boolean).join(" · "))}</text>${headings}<g transform="translate(32 120)">${copy.innerHTML}</g></svg>`;
   }
   async function exportPNG() {
     const task = ++exportTask;
-    const svg = pngSVG();
-    if (!svg) return;
     const button = $("export-png"),
       status = $("export-status"),
       shown = visibleYears(),
@@ -559,11 +515,11 @@ export function mountDashboard(host, DATA, preferences = {}) {
     button.disabled = true;
     button.textContent = "Exporting…";
     status.hidden = true;
-    const url = URL.createObjectURL(
-      new Blob([svg], { type: "image/svg+xml;charset=utf-8" }),
-    );
-    let pngUrl;
+    let url, pngUrl;
     try {
+      const svg = pngSVG();
+      if (!svg) return;
+      url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
       const image = new Image();
       await new Promise((resolve, reject) => {
         image.onload = resolve;
@@ -606,7 +562,7 @@ export function mountDashboard(host, DATA, preferences = {}) {
       status.textContent = error.message;
       status.hidden = false;
     } finally {
-      URL.revokeObjectURL(url);
+      if (url) URL.revokeObjectURL(url);
       if (pngUrl) setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
       if (!lifecycle.signal.aborted && task === exportTask) {
         button.textContent = "Export PNG";

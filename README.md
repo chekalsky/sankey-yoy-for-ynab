@@ -125,6 +125,8 @@ The two percentage calculations serve different purposes:
 
 Change figures compare with the previous displayed year. Undefined percentages show a dash. Negative net spending remains in totals and CSV, but has no positive ribbon width. Amounts use the plan’s currency.
 
+**Export PNG** puts the annual totals above the chart. The percentage between two points shows the change in selected spending between those years. A dashed line leads to a partial year. Ribbon thickness represents spending on the same scale across years, even when the labels show percentages. With one year selected, the PNG uses horizontal bars. Category exports include the group name beneath each category.
+
 The comparison table uses the two years selected in **From year** and **To year**, initially the latest displayed pair. The pair is remembered in the same authorized tab. The table always shows the largest absolute changes first, including decreases. In Amounts mode, changes show the money difference and relative growth. In Percentages mode, category changes show **percentage points**: moving from 20% to 25% of selected spending is +5.0 pp. Year totals still use the baseline above. Refund-only categories remain visible in the table even when they have no positive ribbon. Charts, filters and CSV exports keep YNAB order.
 
 ### Loading and YNAB’s request limit

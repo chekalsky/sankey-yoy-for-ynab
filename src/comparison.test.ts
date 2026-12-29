@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { annualItems, categoryShare, changesBetween, spendingChange } from "./comparison";
+import { flowNodes } from "./flow";
 
 const records: Parameters<typeof annualItems>[0] = [
   { id: 0, name: "Home", group: "Living", values: { 2024: [8000, -1000], 2025: [9000] } },
@@ -28,6 +29,17 @@ describe("shared spending comparisons", () => {
     expect(changes.map((change) => [change.difference, change.shareDifference])).toEqual([[2000, 20], [-2000, -20]]);
     expect(changes.map((change) => change.text)).toEqual(["+28.6%", "-66.7%"]);
     expect(categoryShare(items[0], 1, [7000, 9000])).toBe(100);
+  });
+
+  it("uses one ribbon scale across displayed years and reserves a label for zero-width flows", () => {
+    const items = annualItems(records, years, new Set([0, 1, 2, 3]), "categories");
+    const nodes = flowNodes(items, [0, 1], 10, 20, 110);
+    expect(nodes.map((column) => column.map((node) => node.h))).toEqual([
+      [70, 30, 0, 0],
+      [90, 10, 0, 10],
+    ]);
+    expect(nodes[1][3].center).toBe(175);
+    expect(flowNodes(items, [0], 10, 20, 100)[0][0].h).toBe(70);
   });
 
   it("does not invent percentages for absent data or non-positive selected totals", () => {

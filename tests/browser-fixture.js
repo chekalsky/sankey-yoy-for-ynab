@@ -88,10 +88,12 @@
   const savedMonths = () => Object.keys(localStorage).filter((key) => key.startsWith("sankey-yoy.month."));
   const requests = [];
   let png = null,
+    pngSource = null,
     csv = null;
   const original = URL.createObjectURL;
   URL.createObjectURL = function (blob) {
     if (blob.type === "image/png") png = blob;
+    if (blob.type.startsWith("image/svg+xml")) pngSource = blob;
     if (blob.type.startsWith("text/csv")) csv = blob;
     return original.call(URL, blob);
   };
@@ -651,10 +653,27 @@
       check(!$("tooltip").innerHTML.includes("€"), "No tooltip amount");
       $("download").click();
       check(csv && !(await csv.text()).includes("€"), "Percentage CSV");
-      $("export-png").click();
-      for (let i = 0; i < 80 && !png; i++)
-        await new Promise((r) => setTimeout(r, 50));
-      check(png?.type === "image/png", "PNG generated");
+      const exportChart = async () => {
+        png = pngSource = null;
+        $("export-png").click();
+        check(await waitForLayout(() => png?.type === "image/png"), "PNG generated");
+        const svg = new DOMParser().parseFromString(await pngSource.text(), "image/svg+xml");
+        check(!svg.querySelector("parsererror"), "PNG source is valid SVG");
+        const labels = [...svg.querySelectorAll("text")].map((node) => node.textContent);
+        return { svg, labels };
+      };
+      const { svg, labels } = await exportChart();
+      check(labels.includes("Sankey YoY for YNAB") && labels.includes("sankey-yoy-for-ynab.chekalsky.com") &&
+        svg.querySelector("svg svg path"), "PNG embeds the logo, name and public domain");
+      check(labels.includes("🏡 Living") && labels.includes("🍎 Food") && labels.includes("✈️ Travel") &&
+        !/\p{Sc}|\b(EUR|JPY)\b|777\.77|Fictional household/u.test(svg.documentElement.textContent),
+        "Percentage PNG retains category and group names without amounts or plan identity");
+      check(labels.includes("2018 = 100%") && labels.includes("900.0%") && labels.includes("28.6%") &&
+        labels.includes("+12.5%") && labels.includes("Partial") && svg.querySelector("path[stroke-dasharray]"),
+        "PNG distinguishes shares, indexed totals, changes and partial years");
+      const bitmap = await createImageBitmap(png);
+      check(bitmap.width >= 9 * 300 && bitmap.height > 0, "Nine years stay readable on mobile and desktop");
+      bitmap.close();
       // A late amount-mode export must not finish after the user hides amounts.
       png = null;
       const toBlob = HTMLCanvasElement.prototype.toBlob;
@@ -673,6 +692,7 @@
       for (let i = 0; i < 80 && !finishPNG; i++)
         await new Promise((resolve) => setTimeout(resolve, 25));
       check(!!finishPNG, "Amount PNG started");
+      check((await pngSource.text()).includes(`Net spending (${currency})`), "Amount PNG labels the plan currency");
       $("percent").click();
       finishPNG();
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -718,6 +738,9 @@
       check(selectedYears().length === 1 && $("cards").children.length === 9, "Single year selection keeps excluded years available");
       check(yearInputs[0].closest(".year-card").querySelector(".delta").textContent === "Excluded" && yearInputs[0].closest(".year-card").querySelector(".amount").textContent === "—", "Excluded years do not show misleading totals");
       check($("cards").lastElementChild.querySelector(".amount").textContent === "—" && $("baseline-note").textContent.includes("Select a complete year"), "A partial year alone does not invent an indexed baseline");
+      const partial = await exportChart();
+      check(partial.labels.includes("No complete year") && partial.labels.includes("Partial") &&
+        !partial.svg.querySelector("circle"), "A single partial year has no invented comparison");
       check(
         [...$("chart").querySelectorAll(".node")]
           .map((node) => node.getAttribute("aria-label").split(",")[0])
@@ -733,6 +756,12 @@
       check($("cards").firstElementChild.querySelector(".amount").textContent === "100.0%" && $("cards").firstElementChild.querySelector(".delta").textContent === "Baseline", "Re-enabling a complete year restores the 100% baseline");
       yearInputs[2].closest(".year-card").click();
       check($("cards").children[2].querySelector(".delta").textContent.includes("vs 2018 (2 years)"), "Combined year cards compare against the previous selected year");
+      $("groups").click();
+      const pair = await exportChart();
+      check(pair.labels.includes("+200.0%") && pair.labels.includes("85.7%") &&
+        !pair.labels.includes("2019") && !pair.labels.includes("Partial") &&
+        pair.labels.includes("🏡 Living") && !pair.labels.includes("🍎 Food"),
+        "Group PNG compares only the two displayed years, even across a gap");
       $("reset").click();
       check(selectedYears().length === 9, "Reset restores all years");
       checkSummaries();
