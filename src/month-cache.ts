@@ -9,12 +9,19 @@ const monthKey = (owner: string, id: string) => PREFIX + owner + "." + id;
 
 export type CachedMonth = {
   month: string;
+  total?: number;
   activity: [string, number][];
   historical: Category[];
 };
 
+export type MonthSource = {
+  owner: string;
+  revision: string;
+};
+
 type Entry = {
   owner: string;
+  revision?: string;
   expiresAt: number;
   recent: boolean;
   value: CachedMonth;
@@ -45,6 +52,7 @@ function readEntry(storage: Storage, key: string): Entry | null {
     if (
       fresh(entry, Date.now()) &&
       /^[a-f0-9]{64}$/.test(entry.owner) &&
+      (entry.revision === undefined || /^[a-f0-9]{64}$/.test(entry.revision)) &&
       /^\d{4}-\d{2}-01$/.test(entry.value?.month) &&
       (key === monthKey(entry.owner, entry.value.month) ||
         key === PREFIX + entry.value.month)
@@ -58,9 +66,13 @@ function readEntry(storage: Storage, key: string): Entry | null {
 
 // A verified catalog covers all accessible plans, including unopened ones.
 // Without it, only discard expired or damaged entries.
-export function pruneMonths(owners?: ReadonlySet<string>, renew = false): boolean {
+export function pruneMonths(
+  sources?: (MonthSource & { changed: boolean })[],
+  login = false,
+): boolean {
   const storage = browserStorage();
   if (!storage) return false;
+  const plans = new Map(sources?.map((s) => [s.owner, s]));
   let found = false;
   try {
     const keys: string[] = [];
@@ -72,7 +84,23 @@ export function pruneMonths(owners?: ReadonlySet<string>, renew = false): boolea
     for (const key of keys) {
       const entry = readEntry(storage, key);
       if (!entry) continue;
-      if (owners && !owners.has(entry.owner)) {
+      // Older versions keyed by the revision alone. Migrate only when that
+      // fingerprint still proves the account, plan and exact revision.
+      if (sources && entry.revision === undefined) {
+        const source = sources.find((s) => s.revision === entry.owner);
+        if (source) {
+          entry.owner = source.owner;
+          entry.revision = source.revision;
+        }
+      }
+      const current = plans.get(entry.owner);
+      const sameRevision = current?.revision === entry.revision;
+      // Refreshing one plan should not evict another plan's saved history
+      // unless the catalog shows a new change since login.
+      if (
+        sources &&
+        (!current || (!sameRevision && (entry.recent || current.changed)))
+      ) {
         storage.removeItem(key);
         continue;
       }
@@ -84,7 +112,7 @@ export function pruneMonths(owners?: ReadonlySet<string>, renew = false): boolea
         if (storage.getItem(target) !== null) continue;
       }
       // The one-hour deadline sticks even across a calendar rollover.
-      const extend = owners && renew && !entry.recent;
+      const extend = current && login && sameRevision && !entry.recent;
       if (target !== key || extend) {
         if (extend) entry.expiresAt = expiresAt;
         try {
@@ -108,34 +136,45 @@ export class MonthCache {
   constructor(
     private tab: TabCache,
     planId: string,
-    private owner: string,
+    private source: MonthSource,
     private calendar: Date,
   ) {
     this.tabPrefix = planScope(planId) + "month.";
     if (!this.storage) tab.available = false;
   }
 
-  read(id: string): CachedMonth | null {
+  read(id: string, total: number | undefined, refresh: boolean) {
+    const { owner, revision } = this.source;
     let entry: Entry | null = null;
-    if (this.storage && this.owner) {
+    if (this.storage && owner) {
       try {
-        entry = readEntry(this.storage, monthKey(this.owner, id));
+        entry = readEntry(this.storage, monthKey(owner, id));
       } catch {
         this.tab.available = false;
       }
     }
-    if (!entry || entry.owner !== this.owner)
+    if (!entry || entry.owner !== owner)
       entry = this.tab.read<Entry>(this.tabPrefix + id);
-    if (!entry || entry.owner !== this.owner || !fresh(entry, Date.now()))
+    if (!entry || entry.owner !== owner || !fresh(entry, Date.now()))
       return null;
     if (!entry.recent && isRecent(id, this.calendar)) return null;
-    return entry.value;
+    const previousRevision = entry.revision !== revision;
+    // Totals can disprove a match but cannot rule out recategorization.
+    // Never claim an older summary has been verified against a new revision.
+    if (previousRevision) {
+      if (refresh || entry.recent || !entry.revision) return null;
+      if (!Number.isSafeInteger(total) || total !== entry.value?.total) return null;
+    } else if (entry.value?.total === undefined && Number.isSafeInteger(total)) {
+      // Only backfill legacy totals from the exact same revision.
+      this.save(id, { ...entry, value: { ...entry.value, total } });
+    }
+    return { value: entry.value, previousRevision };
   }
 
   write(value: CachedMonth) {
     const recent = isRecent(value.month, this.calendar);
     this.save(value.month, {
-      owner: this.owner,
+      ...this.source,
       expiresAt: Date.now() + (recent ? HOUR : TWO_DAYS),
       recent,
       value,
@@ -143,14 +182,14 @@ export class MonthCache {
   }
 
   private save(id: string, entry: Entry) {
-    if (this.storage && this.owner) {
+    if (this.storage && entry.owner) {
       try {
-        this.storage.setItem(monthKey(this.owner, id), JSON.stringify(entry));
+        this.storage.setItem(monthKey(entry.owner, id), JSON.stringify(entry));
         return;
       } catch {
         this.tab.available = false;
         try {
-          this.storage.removeItem(monthKey(this.owner, id));
+          this.storage.removeItem(monthKey(entry.owner, id));
         } catch {
           // Browser storage is blocked. Fall back to the current tab.
         }

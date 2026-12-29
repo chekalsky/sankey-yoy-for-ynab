@@ -143,6 +143,18 @@
     params.has("initial-failure") &&
     !sessionStorage.getItem("fictional.reload-check");
   let updating = false;
+  const modified = params.has("modified") && sessionStorage.getItem("fictional.reconnect") === "connected";
+  function monthData(month) {
+    const factor = Number(month.slice(0, 4)) - 2017;
+    const rows = [...categories].reverse().map((c) => {
+      let activity = c.activity * factor;
+      if (params.has("comparison"))
+        activity = month.startsWith("2026") ? { home: -1600000, food: -1800000, travel: -100000, refund: 200000 }[c.id] : c.activity;
+      if (modified && month === "2020-06-01" && c.id === "food") activity -= 10000;
+      return { ...c, activity };
+    });
+    return { month, activity: rows.reduce((sum, c) => sum + c.activity, 0), categories: rows };
+  }
   let resumeMonths;
   const pendingMonths = new Promise((resolve) => { resumeMonths = resolve; });
   window.fetch = async (input, options) => {
@@ -158,7 +170,7 @@
       name: "Fictional household | 1 234,56 EUR",
       first_month: "2018-01-01",
       last_month: "2026-12-01",
-      last_modified_on: updating ? "2026-12-13T10:00:00Z" : "2026-12-01T10:00:00Z",
+      last_modified_on: updating || modified ? "2026-12-13T10:00:00Z" : "2026-12-01T10:00:00Z",
       currency_format: {
         iso_code: currency,
         decimal_digits: 2,
@@ -202,26 +214,16 @@
       data = {
         months: [2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026].flatMap(
           (y) =>
-            Array.from({ length: 12 }, (_, i) => ({
-              month: `${y}-${String(i + 1).padStart(2, "0")}-01`,
-              deleted: false,
-            })),
+            Array.from({ length: 12 }, (_, i) => {
+              const month = `${y}-${String(i + 1).padStart(2, "0")}-01`;
+              return { month, activity: monthData(month).activity, deleted: false };
+            }),
         ),
       };
     else if (url.includes("/months/")) {
-      const month = url.split("/").at(-1),
-        factor = Number(month.slice(0, 4)) - 2017;
+      const month = url.split("/").at(-1);
       if (updating && month >= "2022-06-01") await pendingMonths;
-      data = {
-        month: {
-          month,
-          categories: [...categories]
-            .reverse()
-            .map((c) => ({ ...c, activity: params.has("comparison")
-              ? (month.startsWith("2026") ? { home: -1600000, food: -1800000, travel: -100000, refund: 200000 }[c.id] : c.activity)
-              : c.activity * factor })),
-        },
-      };
+      data = { month: monthData(month) };
     } else throw Error("Unexpected endpoint " + url);
     return new Response(JSON.stringify({ data }), {
       status: 200,
@@ -247,7 +249,7 @@
       } else {
         sessionStorage.setItem("sankey-yoy.state", JSON.stringify({ value: "return", created: Date.now() }));
         sessionStorage.setItem("fictional.reconnect", "connected");
-        history.replaceState(null, "", "/check.html?reconnect#access_token=second-fictional-token&token_type=bearer&expires_in=7200&state=return");
+        history.replaceState(null, "", "?" + params + "#access_token=second-fictional-token&token_type=bearer&expires_in=7200&state=return");
         location.reload();
       }
       return;
@@ -362,12 +364,28 @@
         const months = requests.filter((r) => r.url.includes("/months/"));
         check(savedMonths().length === 108, "Nine years stored");
         if (returning) {
-          check(months.length === 2 && months.every((r) => /2026-(11|12)-01$/.test(r.url)), "Only recent months fetched after reconnect");
+          const expected = ["2026-11-01", "2026-12-01"];
+          if (modified) expected.unshift("2020-06-01");
+          check(months.map((r) => r.url.slice(-10)).sort().join() === expected.join(),
+            "Only recent months and changed totals fetched after reconnect");
           check(requests.some((r) => r.url.endsWith("/user")) && requests.some((r) => r.url.endsWith("/plans")), "Fresh account and plan check");
+          const notice = document.querySelector(".history-notice");
+          if (modified) {
+            check(notice?.textContent.includes("105 months") && notice.textContent.includes("Refresh"),
+              "The saved history notice explains how to check for category edits");
+            check(document.documentElement.scrollWidth <= innerWidth + 1, "Saved history fits the viewport");
+            document.querySelector(".refresh-plan").click();
+            check(await waitForLayout(() => !document.querySelector(".history-notice") && !document.querySelector(".refresh-plan").disabled),
+              "Refresh replaces saved categories");
+            const fetched = requests.filter((r) => r.url.includes("/months/"));
+            check(fetched.length === 108 && new Set(fetched.map((r) => r.url)).size === 108,
+              "Refresh verifies all remaining months exactly once");
+          } else check(!notice, "Unchanged plans do not need a saved history notice");
         }
         sessionStorage.setItem("fictional.clock-start", String(started - 3 * 3600000));
         sessionStorage.setItem("fictional.reconnect", returning ? "clear" : "expired");
-        history.replaceState(null, "", "/check.html?reconnect");
+        // The real OAuth callback strips the query along with the token.
+        history.replaceState(null, "", "?" + params);
         location.reload();
         return;
       }

@@ -89,14 +89,16 @@ Your browser talks directly to `api.ynab.com`. Financial data and access tokens 
 
 The access token, user ID, plan and category details, and view preferences stay in this tab’s `sessionStorage`. Each plan remembers its own filters and comparison years. The Amounts or Percentages setting applies across plans in the tab. The session expires within two hours. Closing the tab normally ends it, although browsers can restore tab sessions.
 
-Monthly spending summaries survive tab closure and automatic session expiry in this browser’s `localStorage`. They contain category IDs and activity amounts, plus labels for historical categories missing from the current list. A fingerprint of the user ID, plan ID and modification time ties them to one account and plan revision. The app verifies access with YNAB before reusing them after login.
+Monthly spending summaries survive tab closure and automatic session expiry in this browser’s `localStorage`. They contain monthly spending totals, category IDs and activity amounts, plus labels for historical categories missing from the current list. One fingerprint identifies the account and plan. A second includes the plan modification time when the summary was fetched. The app verifies access with YNAB before reusing summaries after login.
 
 | Calendar month | Cache lifetime |
 | --- | --- |
 | Current and previous month | 1 hour from download, even if you reconnect |
-| Earlier months | 48 hours from download. Each successful login renews unexpired summaries for 48 hours for every unchanged plan you can still access. |
+| Earlier months | 48 hours from download. Login renews unexpired summaries for 48 hours only if they match the current revision of a plan you can still access. |
 
-Switching plans keeps each plan’s summaries separate. Switching, reloading and using Refresh leave both expiry times unchanged. The app removes expired entries on the next cache check. When a plan changes or its modification time cannot be verified, the app requests fresh summaries for that plan.
+Switching plans keeps each plan’s summaries separate. Switching, reloading and using Refresh leave existing expiry times unchanged. The app removes expired entries on the next cache check. If YNAB provides no valid modification time, the app skips browser cache reuse for that plan.
+
+When a plan has changed since your last login, the app checks older months against YNAB’s list of monthly spending totals. It fetches fresh details for the current and previous months and any older month whose total changed or cannot be compared. Older summaries with matching totals keep their existing expiry. The dashboard shows how many months used saved categories. **Choose Refresh to check those months for category changes** that left the spending total unchanged.
 
 A new login or Refresh removes summaries for plans you can no longer access. Signing in with a different YNAB account clears the previous account’s summaries and ends its sessions in other tabs.
 
@@ -138,11 +140,14 @@ A first load needs one request per eligible month, plus a few setup requests. Mo
 | Reload a complete, unexpired view in the same tab | 0 |
 | Switch back to a previously loaded plan in the same tab, with no known changes | 0 plus missing or expired months |
 | Reconnect to an unchanged plan | Account, plans, categories and month index, plus missing or expired months and currency settings if needed |
+| Reconnect to a changed plan | Same setup, plus recent, missing, expired or changed months and any without comparable totals |
 | Change years, categories, or display mode; export a file | 0 |
 | Refresh an unchanged plan | 1 plus missing or expired months |
 | Resume an interrupted load | Missing or expired months only |
 
-If Refresh detects a changed plan, it reloads monthly summaries so historical edits and recategorization are included. Equal year totals alone cannot identify those changes. During a failed refresh, the last complete chart stays available and is labelled as saved data.
+For example, after a three-hour gap with 108 eligible months, a change to this month’s spending usually needs four setup requests and two month requests. A changed total in one older month adds one request. On the first visit after upgrading from the previous cache format, a plan that has already changed needs a full download because the old entries cannot be matched safely.
+
+Refresh checks any months still using saved categories from an earlier plan revision. If the plan has changed again, Refresh checks every eligible month. During a failed refresh, the last complete chart stays available and is labelled as saved data.
 
 YNAB allows **200 requests per access token per rolling hour**. The app saves completed months and pauses on a rate-limit response so you can resume later. [YNAB rate limits](https://api.ynab.com/#rate-limiting).
 

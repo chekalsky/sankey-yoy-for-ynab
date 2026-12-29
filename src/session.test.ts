@@ -1,7 +1,13 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { TabCache, openTabCache, planScope } from "./session-cache";
 import { YnabSession } from "./ynab-session";
-import { clearSession, expireSession, readToken } from "./auth";
+import {
+  authorize,
+  captureCallback,
+  clearSession,
+  expireSession,
+  readToken,
+} from "./auth";
 import { pruneMonths } from "./month-cache";
 
 class MemoryStorage implements Storage {
@@ -41,6 +47,7 @@ let history: string[];
 let account: string;
 let planIds: string[];
 let revisions: Map<string, string | undefined>;
+let monthlyActivity: Map<string, number | undefined>;
 let customMonthCategories: ReturnType<typeof category>[] | null;
 const signal = () => new AbortController().signal;
 const connection = (owner = "owner") =>
@@ -81,6 +88,7 @@ beforeEach(() => {
   account = "private-user";
   planIds = ["a", "b"];
   revisions = new Map();
+  monthlyActivity = new Map();
   customMonthCategories = null;
   vi.stubGlobal("localStorage", null);
   vi.stubGlobal("sessionStorage", storage);
@@ -89,6 +97,8 @@ beforeEach(() => {
     vi.fn(async (input: string) => {
       const path = String(input).replace("https://api.ynab.com/v1", "");
       calls.push(path);
+      const activity = (id: string) =>
+        monthlyActivity.has(id) ? monthlyActivity.get(id) : -1500;
       const plan = (id: string) => ({
         id,
         name: id,
@@ -123,6 +133,7 @@ beforeEach(() => {
         data = {
           months: history.map((month) => ({
             month,
+            activity: activity(month),
             deleted: false,
             note: "UNUSED_MONTH_NOTE",
             income: 87654321,
@@ -139,6 +150,7 @@ beforeEach(() => {
         data = {
           month: {
             month: id,
+            activity: activity(id),
             categories: customMonthCategories || [
               category("Rent"),
               category("Food"),
@@ -459,6 +471,144 @@ describe("browser spending cache", () => {
     logins = 0;
   });
 
+  it.each([false, true])(
+    "reconnects after OAuth expiry without redownloading 108 months (modified=%s)",
+    async (modified) => {
+      history = Array.from({ length: 9 }, (_, i) => dates(2018 + i)).flat();
+      vi.stubGlobal("location", {
+        origin: "https://example.test",
+        pathname: "/",
+        hash: "",
+        assign: vi.fn(),
+      });
+      vi.stubGlobal("history", { replaceState: vi.fn() });
+      async function signIn(token: string) {
+        authorize("fictional-public-client");
+        const state = JSON.parse(storage.getItem("sankey-yoy.state")!);
+        location.hash = `#access_token=${token}&token_type=bearer&expires_in=7200&state=${state.value}`;
+        expect(captureCallback()).toBeNull();
+        const auth = readToken()!;
+        return load(new YnabSession(auth.accessToken, await openTabCache(auth)));
+      }
+      await signIn("first");
+      expect(monthCalls()).toHaveLength(108);
+      vi.advanceTimersByTime(3 * hour);
+      expect(readToken()).toBeNull();
+      expect(pruneMonths()).toBe(true);
+      expect(browser.length).toBe(106);
+
+      calls = [];
+      if (modified) revision = "2026-12-12T13:02:00Z";
+      const result = await signIn("second");
+      expect(calls).toContain("/user");
+      expect(calls).toContain("/plans");
+      expect(monthCalls()).toHaveLength(2);
+      expect(monthCalls().sort()).toEqual([
+        "/plans/a/months/2026-11-01",
+        "/plans/a/months/2026-12-01",
+      ]);
+      expect(result.monthsFromEarlierRevision).toBe(modified ? 106 : 0);
+    },
+  );
+
+  it("uses the month index to find changed totals and falls back when a total is missing", async () => {
+    monthlyActivity.set("2025-01-01", 0);
+    monthlyActivity.set("2025-02-01", undefined);
+    await login();
+    vi.advanceTimersByTime(3 * hour);
+    revision = "2026-12-12T13:02:00Z";
+    monthlyActivity.set("2025-02-01", -1500);
+    monthlyActivity.set("2025-03-01", 0);
+    monthlyActivity.set("2025-04-01", undefined);
+    await login();
+    expect(monthCalls().sort()).toEqual([
+      "/plans/a/months/2025-02-01",
+      "/plans/a/months/2025-03-01",
+      "/plans/a/months/2025-04-01",
+      "/plans/a/months/2026-11-01",
+      "/plans/a/months/2026-12-01",
+    ]);
+  });
+
+  it("flags equal-total history across reloads until Refresh resolves recategorization", async () => {
+    await login();
+    vi.advanceTimersByTime(3 * hour);
+    revision = "2026-12-12T13:02:00Z";
+    recategorized = true;
+    await login();
+    calls = [];
+    const restored = connection("login-2");
+    const before = await load(restored);
+    expect(calls).toEqual([]);
+    expect(before.monthsFromEarlierRevision).toBe(22);
+    expect(before.data.records[0].values["2025"][0]).toBe(1000);
+    expect(before.data.records[0].values["2026"][11]).toBe(500);
+    const after = await load(restored, true);
+    expect(monthCalls()).toHaveLength(22);
+    expect(after.monthsFromEarlierRevision).toBe(0);
+    expect(after.data.records[0].values["2025"][0]).toBe(500);
+    calls = [];
+    expect((await load(restored, true)).monthsFromEarlierRevision).toBe(0);
+    expect(calls).toEqual(["/plans"]);
+  });
+
+  it("never renews history from a different revision, even on repeated sign-ins", async () => {
+    await login();
+    const before = browser.getItem(monthKey("2025-01-01"));
+    revision = "2026-12-12T13:02:00Z";
+    for (const gap of [3, 43]) {
+      vi.advanceTimersByTime(gap * hour);
+      await login();
+      expect(monthCalls()).toHaveLength(2);
+      expect(browser.getItem(monthKey("2025-01-01"))).toEqual(before);
+    }
+    vi.advanceTimersByTime(2 * hour);
+    const fresh = await login();
+    expect(monthCalls()).toHaveLength(24);
+    expect((await load(fresh)).monthsFromEarlierRevision).toBe(0);
+  });
+
+  it("keeps matching history on one plan when refreshing another after login", async () => {
+    await login();
+    revisions.set("a", "2026-12-12T13:02:00Z");
+    const next = await login("b");
+    await next.load("b", signal(), () => {}, true);
+    calls = [];
+    expect((await load(next)).monthsFromEarlierRevision).toBe(22);
+    expect(monthCalls()).toHaveLength(2);
+  });
+
+  it.each(["reload", "login", "changed plan"])(
+    "upgrades old summaries only on an exact revision match (%s)",
+    async (scenario) => {
+      const session = await login();
+      const scope = planScope("a");
+      session.cache.write(scope + "meta", { monthOwner: "old-format" });
+      session.cache.write(scope + "view", { years: [2025] });
+      for (const key of keys()) {
+        const { revision, value, expiresAt, recent } = JSON.parse(browser.getItem(key)!);
+        delete value.total;
+        browser.setItem(
+          `sankey-yoy.month.${revision}.${value.month}`,
+          JSON.stringify({ owner: revision, value, expiresAt, recent }),
+        );
+        browser.removeItem(key);
+      }
+      if (scenario === "changed plan") revision = "2026-12-12T12:01:00Z";
+      if (scenario === "reload") {
+        calls = [];
+        const reloaded = connection("login-1");
+        await load(reloaded);
+        expect(reloaded.cache.read(scope + "view")).toEqual({ years: [2025] });
+      } else await login();
+      expect(monthCalls()).toHaveLength(scenario === "changed plan" ? 24 : 0);
+      expect(browser.length).toBe(24);
+      revision = "2026-12-12T13:02:00Z";
+      await login();
+      expect(monthCalls()).toHaveLength(2);
+    },
+  );
+
   it("keeps overlapping months separate and reuses both plans after reconnecting", async () => {
     const session = await login();
     const a = await load(session);
@@ -648,7 +798,7 @@ describe("browser spending cache", () => {
     expect(monthCalls()).toHaveLength(2);
   });
 
-  it("does not share a plan between accounts, plans or revisions", async () => {
+  it("isolates accounts and plans, and never reuses recent or unverifiable data across revisions", async () => {
     await login();
     account = "another-user";
     await login();
@@ -657,7 +807,7 @@ describe("browser spending cache", () => {
     expect(monthCalls()).toHaveLength(24);
     revision = "2026-12-12T12:01:00Z";
     await login("b");
-    expect(monthCalls()).toHaveLength(24);
+    expect(monthCalls()).toHaveLength(2);
     revision = undefined;
     await login("b");
     expect(monthCalls()).toHaveLength(24);

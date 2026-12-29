@@ -64,7 +64,7 @@ try {
   });
 
   for (const width of [1440, 390]) {
-    for (const scenario of ["", "progress", "reconnect", "shared-cache", "account-switch", "initial-failure", "storage-failure", "currency=JPY", "blocked-storage", "render-error", "comparison", "comparison&preview", "runner-failure", "example", "example-blocked-storage"]) {
+    for (const scenario of ["", "progress", "reconnect", "reconnect&modified", "shared-cache", "account-switch", "initial-failure", "storage-failure", "currency=JPY", "blocked-storage", "render-error", "comparison", "comparison&preview", "runner-failure", "example", "example-blocked-storage"]) {
       const { browserContextId } = await call("Target.createBrowserContext");
       try {
         const { targetId } = await call("Target.createTarget", { url: "about:blank", browserContextId });

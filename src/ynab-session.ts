@@ -8,18 +8,24 @@ import {
   type Plan,
 } from "./data";
 import { ACCOUNT_KEY, browserStorage, notifyTabs } from "./browser-storage";
-import { MonthCache, pruneMonths, type CachedMonth } from "./month-cache";
+import {
+  MonthCache,
+  pruneMonths,
+  type CachedMonth,
+  type MonthSource,
+} from "./month-cache";
 import { fingerprint, planScope, TabCache } from "./session-cache";
 
 type Catalog = { plans: Plan[]; defaultPlanId: string };
+type MonthSummary = { month: string; activity?: number };
 export type YearProgress = { year: number; months: boolean[] };
 type PlanCache = {
   plan: Plan;
   groups: Group[];
-  monthIds: string[];
+  months: MonthSummary[];
   calendar: string;
   checkedAt: number;
-  monthOwner: string;
+  source: MonthSource;
 };
 const calendarMonth = (now: Date) =>
   `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
@@ -58,10 +64,12 @@ function hasRevision(plan: Plan) {
   return !!plan.last_modified_on &&
     Number.isFinite(Date.parse(plan.last_modified_on));
 }
-function monthOwner(account: string, plan: Plan) {
-  return hasRevision(plan)
-    ? fingerprint(JSON.stringify([account, plan.id, plan.last_modified_on]))
-    : "";
+async function monthSource(account: string, plan: Plan): Promise<MonthSource> {
+  const [owner, revision] = await Promise.all([
+    fingerprint(JSON.stringify([account, plan.id])),
+    fingerprint(JSON.stringify([account, plan.id, plan.last_modified_on])),
+  ]);
+  return { owner, revision };
 }
 function validCategory(c: Category) {
   return (
@@ -76,12 +84,13 @@ function validPlanCache(value: PlanCache | null): value is PlanCache {
   return (
     !!value &&
     validPlan(value.plan) &&
-    typeof value.monthOwner === "string" &&
+    typeof value.source?.owner === "string" &&
+    typeof value.source.revision === "string" &&
     typeof value.calendar === "string" &&
     Number.isFinite(value.checkedAt) &&
-    Array.isArray(value.monthIds) &&
-    value.monthIds.every(
-      (id) => typeof id === "string" && /^\d{4}-\d{2}-01$/.test(id),
+    Array.isArray(value.months) &&
+    value.months.every(
+      (m) => typeof m?.month === "string" && /^\d{4}-\d{2}-01$/.test(m.month),
     ) &&
     Array.isArray(value.groups) &&
     value.groups.every(
@@ -143,18 +152,18 @@ export class YnabSession {
       defaultPlanId: response.default_plan?.id || response.plans[0]?.id || "",
     };
     if (!saved) this.cache.clear("plan.");
-    if (Array.isArray(saved?.plans)) {
+    const previous = Array.isArray(saved?.plans) ? saved.plans.filter(validPlan) : [];
+    if (previous.length) {
       const accessible = new Set(result.plans.map((p) => p.id));
-      for (const plan of saved.plans) {
-        if (validPlan(plan) && !accessible.has(plan.id))
-          this.cache.clear(planScope(plan.id));
+      for (const plan of previous) {
+        if (!accessible.has(plan.id)) this.cache.clear(planScope(plan.id));
       }
     }
     // On a fresh login we verify the account during the first plan setup.
     // Subsequent catalog checks can invalidate any changed or revoked plan.
     const account = this.cache.read<string>("account");
-    if (!result.plans.some(hasRevision)) pruneMonths(new Set());
-    else if (account) await this.syncMonths(result.plans, account, signal, false);
+    if (!result.plans.some(hasRevision)) pruneMonths([]);
+    else if (account) await this.syncMonths(result.plans, account, signal, previous);
     this.cache.write("catalog", result);
     return result;
   }
@@ -167,15 +176,23 @@ export class YnabSession {
     plans: Plan[],
     account: string,
     signal: AbortSignal,
-    renew: boolean,
+    previous: Plan[] | null,
   ) {
-    const [owners, login] = await Promise.all([
-      Promise.all(plans.filter(hasRevision).map((p) => monthOwner(account, p))),
-      renew ? fingerprint(account) : null,
+    const login = previous === null;
+    const verified = plans.filter(hasRevision).map(async (plan) => {
+      const before = previous?.find((p) => p.id === plan.id);
+      return {
+        ...(await monthSource(account, plan)),
+        changed: !!before && before.last_modified_on !== plan.last_modified_on,
+      };
+    });
+    const [sources, accountKey] = await Promise.all([
+      Promise.all(verified),
+      login ? fingerprint(account) : null,
     ]);
     this.assertActive(signal);
-    pruneMonths(new Set(owners), renew);
-    if (login) notifyTabs(ACCOUNT_KEY, login);
+    pruneMonths(sources, login);
+    if (accountKey) notifyTabs(ACCOUNT_KEY, accountKey);
   }
 
   private async verifyAccount(plans: Plan[], signal: AbortSignal) {
@@ -204,11 +221,13 @@ export class YnabSession {
     const calendar = calendarMonth(now);
     const scope = planScope(planId);
     let saved = this.cache.read<PlanCache>(scope + "meta");
-    if (!validPlanCache(saved) || saved.plan.id !== planId) {
-      this.cache.clear(scope);
+    const invalid = !!saved && (!validPlanCache(saved) || saved.plan.id !== planId);
+    if (!saved || invalid) {
+      this.cache.clear(scope + "meta");
+      this.cache.clear(scope + "month.");
       saved = null;
     }
-    const check = refresh || (!!saved && saved.calendar !== calendar);
+    const check = refresh || invalid || (!!saved && saved.calendar !== calendar);
     const catalog = await this.catalog(signal, check);
     const latest = catalog.plans.find((p) => p.id === planId);
     if (!latest) {
@@ -217,8 +236,7 @@ export class YnabSession {
         "This YNAB plan is no longer accessible. Choose another plan or reconnect.",
       );
     }
-    // Never infer unchanged categories from equal monthly totals: recategorizing
-    // spending can leave those totals identical. An unknown revision is a miss.
+    // Reload plan metadata when the revision changes or cannot be verified.
     if (
       saved &&
       ((!hasRevision(latest) && (check || this.selectedPlan() !== planId)) ||
@@ -234,7 +252,7 @@ export class YnabSession {
           `/plans/${planId}/categories`,
           signal,
         ),
-        this.request<{ months: { month: string; deleted: boolean }[] }>(
+        this.request<{ months: (MonthSummary & { deleted: boolean })[] }>(
           `/plans/${planId}/months`,
           signal,
         ),
@@ -247,16 +265,18 @@ export class YnabSession {
             }>(`/plans/${planId}/settings`, signal),
         this.verifyAccount(catalog.plans, signal),
       ]);
-      const owner = account ? await monthOwner(account, latest) : "";
+      const source = account && hasRevision(latest)
+        ? await monthSource(account, latest)
+        : { owner: "", revision: "" };
       this.assertActive(signal);
       // Only a new authorization renews history. A failed setup must leave
       // the login eligible for renewal when the user retries.
       if (account && !this.cache.read("account")) {
-        await this.syncMonths(catalog.plans, account, signal, true);
+        await this.syncMonths(catalog.plans, account, signal, null);
         this.cache.write("account", account);
       }
       saved = {
-        monthOwner: owner,
+        source,
         plan: planSummary({
           ...latest,
           currency_format:
@@ -272,7 +292,12 @@ export class YnabSession {
             activity: 0,
           })),
         })),
-        monthIds: index.months.filter((m) => !m.deleted).map((m) => m.month),
+        months: index.months
+          .filter((m) => !m.deleted)
+          .map(({ month, activity }) => ({
+            month,
+            activity: Number.isSafeInteger(activity) ? activity : undefined,
+          })),
         calendar,
         checkedAt: now.getTime(),
       };
@@ -282,7 +307,8 @@ export class YnabSession {
       this.cache.write(scope + "meta", saved);
     }
     this.cache.write("selectedPlan", planId);
-    const available = saved.monthIds.filter((id) => id <= calendar);
+    const totals = new Map(saved.months.map((m) => [m.month, m.activity]));
+    const available = [...totals.keys()].filter((id) => id <= calendar);
     const years = eligibleYears(available, now);
     if (!years.length)
       throw new Error(
@@ -291,7 +317,8 @@ export class YnabSession {
     const required = available.filter((id) =>
       years.includes(Number(id.slice(0, 4))),
     );
-    const summaries = new MonthCache(this.cache, planId, saved.monthOwner, now);
+    const summaries = new MonthCache(this.cache, planId, saved.source, now);
+    let monthsFromEarlierRevision = 0;
     // Rebuild from unexpired entries on every load, including an in-tab retry.
     const months = new Map<string, Month>();
     const known = new Map(
@@ -306,7 +333,9 @@ export class YnabSession {
       ),
     );
     for (const id of required) {
-      const cached = summaries.read(id);
+      const entry = summaries.read(id, totals.get(id), refresh);
+      if (!entry) continue;
+      const cached = entry.value;
       if (
         cached?.month === id &&
         Array.isArray(cached.activity) &&
@@ -321,6 +350,7 @@ export class YnabSession {
         Array.isArray(cached.historical) &&
         cached.historical.every(validCategory)
       ) {
+        if (entry.previousRevision) monthsFromEarlierRevision++;
         months.set(id, {
           month: id,
           categories: [
@@ -352,7 +382,7 @@ export class YnabSession {
       required,
       months,
       async (id) => {
-        const response = await this.request<{ month: Month }>(
+        const response = await this.request<{ month: Month & MonthSummary }>(
           `/plans/${planId}/months/${id}`,
           signal,
         );
@@ -374,6 +404,9 @@ export class YnabSession {
         );
         const cached: CachedMonth = {
           month: id,
+          total: Number.isSafeInteger(response.month.activity)
+            ? response.month.activity
+            : undefined,
           activity: included
             .filter((c) => known.has(c.id))
             .map((c) => [c.id, c.activity]),
@@ -399,6 +432,7 @@ export class YnabSession {
         now,
       ),
       catalog,
+      monthsFromEarlierRevision,
       checkedAt: saved.checkedAt,
       cacheAvailable: this.cache.available,
     };

@@ -100,6 +100,15 @@
 .app-nav nav a:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .app-nav nav button { margin-right: -10px; padding-inline: 10px; }
 .app-nav nav button:hover { color: #983d32; background: #fff3f0; }
+.history-notice {
+  margin: 0;
+  padding: 10px 16px;
+  background: var(--accent-wash);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+}
 .example-nav nav { grid-column: -2 / -1; }
 
 @media (min-width: 1700px) {

@@ -78,22 +78,27 @@ function Privacy() {
       </p>
       <p>
         To speed up your next visit, this browser saves monthly spending
-        summaries in localStorage. They include category IDs, activity amounts
-        and names for categories missing from the current list. We use a
-        fingerprint of your YNAB user ID, plan ID and plan modification time
-        to match summaries to your account and plan when you reconnect.
+        summaries in localStorage. They include monthly spending totals,
+        category IDs, activity amounts and names for categories missing from
+        the current list. We use a fingerprint of your YNAB user ID and plan ID
+        to match summaries to your account and plan. A second fingerprint
+        includes the plan modification time to check for changes.
       </p>
       <p>
         The current and previous calendar months expire one hour after download.
         Older months expire after two days. Each successful login restarts
-        that two-day window for unexpired summaries of all unchanged plans
-        you can still access.
+        that two-day window for unexpired summaries that match the current
+        version of a plan you can still access.
+        If the plan changed, we can reuse older months with matching spending
+        totals until their existing expiry. Use Refresh to check for category
+        edits that left those totals unchanged.
+      </p>
+      <p>
         Closing the tab or letting your session expire keeps these summaries.
         Expired entries are removed when the app next checks the cache.
         Switching plans keeps each plan’s summaries separate. Signing in with
         another YNAB account clears the previous account’s summaries and ends
-        its sessions in other tabs. Use Refresh to check for changes in YNAB,
-        including edits to past spending.
+        its sessions in other tabs.
       </p>
       <p>
         The app does not encrypt the cache. It relies on your browser and
@@ -246,6 +251,7 @@ function App() {
   const [error, setError] = useState(callbackError || "");
   const [busy, setBusy] = useState(false);
   const [data, setData] = useState<ChartData | null>(null);
+  const [savedMonths, setSavedMonths] = useState(0);
   const [progress, setProgress] = useState<YearProgress[]>([]);
   const [retry, setRetry] = useState(0);
   const session = useRef<YnabSession | null>(null);
@@ -409,6 +415,7 @@ function App() {
         if (controller.signal.aborted) return;
         loadedPlan.current = planId;
         setData(result.data);
+        setSavedMonths(result.monthsFromEarlierRevision);
         setPlans(result.catalog.plans);
         setCacheAvailable(result.cacheAvailable);
       })
@@ -553,6 +560,12 @@ function App() {
       {busy && <SpendingProgress years={progress} refreshing={!!data} />}
       {data && (
         <>
+          {savedMonths > 0 && !busy && (
+            <p className="history-notice" role="status">
+              Using saved categories for {savedMonths} {savedMonths === 1 ? "month" : "months"} with
+              matching spending totals. Select <strong>Refresh</strong> to check for category changes.
+            </p>
+          )}
           {!cacheAvailable && (
             <div className="loading">
               <p className="message" role="status">
