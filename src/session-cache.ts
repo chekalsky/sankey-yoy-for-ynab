@@ -4,6 +4,9 @@ import { tabStorage } from "./browser-storage";
 const PREFIX = "sankey-yoy.cache.";
 const VERSION = 1;
 
+// TabCache already binds these keys to the current authorization.
+export const planScope = (id: string) => "plan." + encodeURIComponent(id) + ":";
+
 /** A bounded, token-specific cache that survives reloads in the same tab. */
 export class TabCache {
   available = true;

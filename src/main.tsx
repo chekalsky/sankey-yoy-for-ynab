@@ -10,11 +10,11 @@ import {
 } from "./auth";
 import { ApiError } from "./api";
 import { type Plan, type ChartData } from "./data";
-import { openTabCache, type TabCache } from "./session-cache";
+import { fingerprint, openTabCache, planScope, type TabCache } from "./session-cache";
 import { YnabSession, type YearProgress } from "./ynab-session";
 import { SpendingProgress } from "./SpendingProgress";
 import { pruneMonths } from "./month-cache";
-import { canSaveSession, DISCONNECT_KEY } from "./browser-storage";
+import { ACCOUNT_KEY, canSaveSession, DISCONNECT_KEY } from "./browser-storage";
 import { privateLabel } from "./privacy";
 import { type SavedView } from "./view";
 import { Recovery } from "./Recovery";
@@ -58,7 +58,7 @@ function Privacy() {
     <main className="document">
       <a href="/">Sankey YoY for YNAB</a>
       <h1>Privacy</h1>
-      <p>Last updated 28 December 2026.</p>
+      <p>Last updated 29 December 2026.</p>
       <h2>Purpose and access</h2>
       <p>
         This app compares your category spending across calendar years. It
@@ -85,12 +85,15 @@ function Privacy() {
       </p>
       <p>
         The current and previous calendar months expire one hour after download.
-        Older months expire after two days. Each successful login to the same
-        unchanged plan restarts that two-day window for unexpired summaries.
+        Older months expire after two days. Each successful login restarts
+        that two-day window for unexpired summaries of all unchanged plans
+        you can still access.
         Closing the tab or letting your session expire keeps these summaries.
         Expired entries are removed when the app next checks the cache.
-        Switching plans replaces the saved summaries. Use Refresh to check for
-        changes in YNAB, including edits to past spending.
+        Switching plans keeps each plan’s summaries separate. Signing in with
+        another YNAB account clears the previous account’s summaries and ends
+        its sessions in other tabs. Use Refresh to check for changes in YNAB,
+        including edits to past spending.
       </p>
       <p>
         The app does not encrypt the cache. It relies on your browser and
@@ -173,11 +176,13 @@ function Preview() {
 }
 function Dashboard({
   data,
+  planId,
   cache,
   onPrivacyChange,
   onCacheAvailabilityChange,
 }: {
   data: ChartData;
+  planId?: string;
   cache?: TabCache;
   onPrivacyChange?: (hidden: boolean) => void;
   onCacheAvailabilityChange?: (available: boolean) => void;
@@ -186,19 +191,20 @@ function Dashboard({
   useEffect(() => {
     const host = ref.current!;
     host.innerHTML = markup;
+    const viewKey = planScope(planId ?? "") + "view";
     return mountDashboard(host, data, {
       view: cache ? {
-        ...cache.read<SavedView>("plan.view"),
+        ...cache.read<SavedView>(viewKey),
         display: cache.read("display") === "amounts" ? "amounts" : "percent",
       } : { level: "categories", display: "amounts" },
       save: cache ? (view: SavedView) => {
         cache.write("display", view.display);
-        cache.write("plan.view", view);
+        cache.write(viewKey, view);
         onPrivacyChange?.(view.display === "percent");
         onCacheAvailabilityChange?.(cache.available);
       } : undefined,
     });
-  }, [data, cache, onPrivacyChange, onCacheAvailabilityChange]);
+  }, [data, planId, cache, onPrivacyChange, onCacheAvailabilityChange]);
   return (
     <div className="layout">
       <div className="dashboard-content" ref={ref} />
@@ -290,9 +296,19 @@ function App() {
     setProgress([]);
   }
   useEffect(() => {
-    function onStorage(event: StorageEvent) {
-      if (event.key === DISCONNECT_KEY && event.newValue)
-        endSession(false);
+    async function onStorage(event: StorageEvent) {
+      if (!event.newValue) return;
+      if (event.key === DISCONNECT_KEY) endSession(false);
+      if (event.key === ACCOUNT_KEY) {
+        const active = session.current;
+        const account = active?.cache.read<string>("account");
+        if (
+          account &&
+          (await fingerprint(account)) !== event.newValue &&
+          active === session.current
+        )
+          endSession(false, "A different YNAB account connected in another tab.");
+      }
     }
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -548,6 +564,7 @@ function App() {
           {session.current && (
             <Dashboard
               data={data}
+              planId={planId}
               cache={session.current.cache}
               onPrivacyChange={setHideAmounts}
               onCacheAvailabilityChange={setCacheAvailable}

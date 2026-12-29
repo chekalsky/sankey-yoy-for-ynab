@@ -87,16 +87,18 @@ Your browser talks directly to `api.ynab.com`. Financial data and access tokens 
 
 ### What stays in your browser
 
-The access token, user ID, plan and category details, and view preferences stay in this tab’s `sessionStorage`. The session expires within two hours. Closing the tab normally ends it, although browsers can restore tab sessions.
+The access token, user ID, plan and category details, and view preferences stay in this tab’s `sessionStorage`. Each plan remembers its own filters and comparison years. The Amounts or Percentages setting applies across plans in the tab. The session expires within two hours. Closing the tab normally ends it, although browsers can restore tab sessions.
 
 Monthly spending summaries survive tab closure and automatic session expiry in this browser’s `localStorage`. They contain category IDs and activity amounts, plus labels for historical categories missing from the current list. A fingerprint of the user ID, plan ID and modification time ties them to one account and plan revision. The app verifies access with YNAB before reusing them after login.
 
 | Calendar month | Cache lifetime |
 | --- | --- |
 | Current and previous month | 1 hour from download, even if you reconnect |
-| Earlier months | 48 hours from download, renewed for another 48 hours on each login to the same unchanged plan |
+| Earlier months | 48 hours from download. Each successful login renews unexpired summaries for 48 hours for every unchanged plan you can still access. |
 
-Reloading the page does not extend either limit. The app removes expired entries on the next cache check. Switching plans replaces the previous plan’s summaries. If the plan has changed or its modification time cannot be verified, the app requests fresh summaries.
+Switching plans keeps each plan’s summaries separate. Switching, reloading and using Refresh leave both expiry times unchanged. The app removes expired entries on the next cache check. When a plan changes or its modification time cannot be verified, the app requests fresh summaries for that plan.
+
+A new login or Refresh removes summaries for plans you can no longer access. Signing in with a different YNAB account clears the previous account’s summaries and ends its sessions in other tabs.
 
 Cache contents rely on your browser and device protections; the app does not add its own encryption. If cache writes fail, the app uses memory and tells you that reload caching is unavailable.
 
@@ -132,6 +134,7 @@ A first load needs one request per eligible month, plus a few setup requests. Mo
 | Action | YNAB requests |
 | --- | --- |
 | Reload a complete, unexpired view in the same tab | 0 |
+| Switch back to a previously loaded plan in the same tab, with no known changes | 0 plus missing or expired months |
 | Reconnect to an unchanged plan | Account, plans, categories and month index, plus missing or expired months and currency settings if needed |
 | Change years, categories, or display mode; export a file | 0 |
 | Refresh an unchanged plan | 1 plus missing or expired months |

@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { TabCache, openTabCache } from "./session-cache";
+import { TabCache, openTabCache, planScope } from "./session-cache";
 import { YnabSession } from "./ynab-session";
 import { clearSession, expireSession, readToken } from "./auth";
 import { pruneMonths } from "./month-cache";
@@ -39,6 +39,8 @@ let failure: { id: string; status: number } | null;
 let recategorized: boolean, abortMonth: (() => void) | null;
 let history: string[];
 let account: string;
+let planIds: string[];
+let revisions: Map<string, string | undefined>;
 let customMonthCategories: ReturnType<typeof category>[] | null;
 const signal = () => new AbortController().signal;
 const connection = (owner = "owner") =>
@@ -77,6 +79,8 @@ beforeEach(() => {
   abortMonth = null;
   history = dates(2025);
   account = "private-user";
+  planIds = ["a", "b"];
+  revisions = new Map();
   customMonthCategories = null;
   vi.stubGlobal("localStorage", null);
   vi.stubGlobal("sessionStorage", storage);
@@ -90,7 +94,7 @@ beforeEach(() => {
         name: id,
         first_month: "2025-01-01",
         last_month: "2026-12-01",
-        last_modified_on: revision,
+        last_modified_on: revisions.has(id) ? revisions.get(id) : revision,
         currency_format: {
           iso_code: "EUR",
           decimal_digits: 2,
@@ -101,7 +105,7 @@ beforeEach(() => {
       let data;
       if (path === "/user") data = { user: { id: account } };
       else if (path === "/plans")
-        data = { plans: [plan("a"), plan("b")], default_plan: plan("a") };
+        data = { plans: planIds.map(plan), default_plan: planIds.length ? plan(planIds[0]) : null };
       else if (path.endsWith("/categories"))
         data = {
           category_groups: [
@@ -176,7 +180,7 @@ describe("tab cache and request reuse", () => {
     const first = await connection().load("a", signal(), () => {}, false, now);
     const packed = new TabCache("owner", expiresAt, storage).read<{
       value: { activity: unknown[] };
-    }>("plan.month.2025-01-01");
+    }>(planScope("a") + "month.2025-01-01");
     expect(packed?.value.activity).toEqual([
       ["Rent", 250],
       ["Food", 0],
@@ -241,7 +245,7 @@ describe("tab cache and request reuse", () => {
   it("reports cached and newly loaded months in calendar order for each year", async () => {
     history = ["2026-03-01", ...dates(2025), "2026-01-01"];
     await connection().load("a", signal(), () => {}, false, now);
-    new TabCache("owner", expiresAt, storage).clear("plan.month.2026-01-01");
+    new TabCache("owner", expiresAt, storage).clear(planScope("a") + "month.2026-01-01");
 
     const progress = vi.fn();
     await connection().load("a", signal(), progress, false, now);
@@ -293,22 +297,34 @@ describe("tab cache and request reuse", () => {
     await connection().load("a", signal(), () => {}, false, now);
     expect(calls.every((path) => path.includes("/months/"))).toBe(true);
   });
-  it("clears the previous plan on switch and does not cache aborted responses", async () => {
+  it("restores each plan independently with tab storage alone", async () => {
     const session = connection();
-    await session.load("a", signal(), () => {}, false, now);
-    await session.load("b", signal(), () => {}, false, now);
-    expect(connection().selectedPlan()).toBe("b");
+    const first = await session.load("a", signal(), () => {});
+    recategorized = true;
+    const second = await session.load("b", signal(), () => {});
+    expect(second.data).not.toEqual(first.data);
+    const reloaded = connection();
+    expect(reloaded.selectedPlan()).toBe("b");
     calls = [];
-    await session.load("a", signal(), () => {}, false, now);
-    expect(calls.filter((path) => path.includes("/months/"))).toHaveLength(12);
+    expect((await reloaded.load("a", signal(), () => {})).data).toEqual(first.data);
+    expect(connection().selectedPlan()).toBe("a");
+    expect((await reloaded.load("b", signal(), () => {})).data).toEqual(second.data);
+    expect(calls).toEqual([]);
+  });
+  it("does not cache aborted responses or discard the previous plan", async () => {
+    const session = connection();
+    await session.load("a", signal(), () => {});
     const controller = new AbortController();
     abortMonth = () => controller.abort();
     await expect(
       session.load("b", controller.signal, () => {}, false, now),
     ).rejects.toThrow();
     expect(
-      new TabCache("owner", expiresAt, storage).read("plan.month.2025-01-01"),
+      new TabCache("owner", expiresAt, storage).read(planScope("b") + "month.2025-01-01"),
     ).toBe(null);
+    calls = [];
+    await session.load("a", signal(), () => {});
+    expect(calls).toEqual([]);
   });
   it("handles November to December to January without discarding unchanged history", async () => {
     history = [...dates(2025), ...dates(2026)];
@@ -419,7 +435,12 @@ describe("tab cache and request reuse", () => {
 describe("browser spending cache", () => {
   const hour = 3600000;
   let browser: MemoryStorage;
-  const monthKey = (id: string) => "sankey-yoy.month." + id;
+  const keys = () => Array.from({ length: browser.length }, (_, i) => browser.key(i)!);
+  const monthKey = (id: string) => {
+    const matches = keys().filter((key) => key.endsWith("." + id));
+    expect(matches).toHaveLength(1);
+    return matches[0];
+  };
   const monthCalls = () => calls.filter((path) => path.includes("/months/"));
   const load = (session: YnabSession, refresh = false) =>
     session.load("a", signal(), () => {}, refresh);
@@ -436,6 +457,115 @@ describe("browser spending cache", () => {
     vi.stubGlobal("localStorage", browser);
     history = [...dates(2025), ...dates(2026)];
     logins = 0;
+  });
+
+  it("keeps overlapping months separate and reuses both plans after reconnecting", async () => {
+    const session = await login();
+    const a = await load(session);
+    recategorized = true;
+    calls = [];
+    const b = await session.load("b", signal(), () => {});
+    expect(b.data).not.toEqual(a.data);
+    expect(monthCalls()).toHaveLength(24);
+    expect(browser.length).toBe(48);
+    expect(keys().every((key) => /^sankey-yoy\.month\.[a-f0-9]{64}\.\d{4}-\d{2}-01$/.test(key))).toBe(true);
+    calls = [];
+    expect((await load(session)).data).toEqual(a.data);
+    expect(calls).toEqual([]);
+    expireSession();
+    const next = await login("b");
+    expect((await next.load("b", signal(), () => {})).data).toEqual(b.data);
+    expect((await load(next)).data).toEqual(a.data);
+    expect(monthCalls()).toEqual([]);
+    expect(calls.filter((p) => p === "/user")).toHaveLength(1);
+    expect(clearSession()).toBe(true);
+    expect(browser.length).toBe(0);
+    expect(storage.length).toBe(0);
+  });
+
+  it("renews history for all verified plans only at login and never renews recent months", async () => {
+    const session = await login();
+    await session.load("b", signal(), () => {});
+    const expiry = (key: string) => JSON.parse(browser.getItem(key)!).expiresAt;
+    const initial = keys().map(expiry);
+    vi.advanceTimersByTime(hour / 4);
+    await load(session, true);
+    await session.load("b", signal(), () => {});
+    expect(keys().map(expiry)).toEqual(initial);
+    vi.advanceTimersByTime(hour / 4);
+    const next = await login();
+    expect(browser.length).toBe(48);
+    for (const key of keys()) {
+      expect(expiry(key)).toBe(/2026-(11|12)-01$/.test(key)
+        ? now.getTime() + hour
+        : Date.now() + 48 * hour);
+    }
+    vi.advanceTimersByTime(hour / 2);
+    calls = [];
+    await next.load("b", signal(), () => {});
+    expect(monthCalls().sort()).toEqual([
+      "/plans/b/months/2026-11-01",
+      "/plans/b/months/2026-12-01",
+    ]);
+    vi.advanceTimersByTime(47 * hour);
+    const later = await login();
+    await later.load("b", signal(), () => {});
+    expect(monthCalls()).toHaveLength(4);
+  });
+
+  it("invalidates only a revised plan, even when another plan is refreshed", async () => {
+    const session = await login();
+    await session.load("b", signal(), () => {});
+    revisions.set("a", "2026-12-12T12:01:00Z");
+    recategorized = true;
+    calls = [];
+    await session.load("b", signal(), () => {}, true);
+    expect(calls).toEqual(["/plans"]);
+    expect(browser.length).toBe(24);
+    const a = await load(session);
+    expect(a.data.records[0].values["2025"][0]).toBe(500);
+    expect(monthCalls()).toHaveLength(24);
+    expect(browser.length).toBe(48);
+    calls = [];
+    const b = await session.load("b", signal(), () => {});
+    expect(b.data.records[0].values["2025"][0]).toBe(1000);
+    expect(calls).toEqual([]);
+  });
+
+  it("prunes revoked plans and clears all previous plans on account change", async () => {
+    const session = await login();
+    await session.load("b", signal(), () => {});
+    planIds = ["b"];
+    await expect(load(session, true)).rejects.toThrow(/no longer accessible/);
+    expect(browser.length).toBe(24);
+    expect(session.cache.read(planScope("a") + "meta")).toBeNull();
+    calls = [];
+    await session.load("b", signal(), () => {});
+    expect(calls).toEqual([]);
+    planIds = ["a", "b"];
+    await load(session, true);
+    const oldKeys = keys();
+    expect(oldKeys).toHaveLength(48);
+    account = "new-private-user";
+    await login();
+    expect(monthCalls()).toHaveLength(24);
+    expect(browser.length).toBe(24);
+    expect(oldKeys.every((key) => browser.getItem(key) === null)).toBe(true);
+  });
+
+  it("retains a valid single-plan cache during upgrade without extending TTL", async () => {
+    await login();
+    for (const key of keys()) {
+      browser.setItem("sankey-yoy.month." + key.slice(-10), browser.getItem(key)!);
+      browser.removeItem(key);
+    }
+    vi.advanceTimersByTime(hour / 2);
+    expect(pruneMonths()).toBe(true);
+    expect(browser.length).toBe(24);
+    expect(JSON.parse(browser.getItem(monthKey("2026-10-01"))!).expiresAt)
+      .toBe(now.getTime() + 48 * hour);
+    await login();
+    expect(monthCalls()).toEqual([]);
   });
 
   it("verifies the account and plan on reconnect and renews only older months", async () => {

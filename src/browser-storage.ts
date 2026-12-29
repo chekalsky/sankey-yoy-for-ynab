@@ -1,5 +1,6 @@
 const PREFIX = "sankey-yoy.";
 export const DISCONNECT_KEY = PREFIX + "disconnect";
+export const ACCOUNT_KEY = PREFIX + "account";
 
 export function browserStorage(): Storage | null {
   try {
@@ -42,16 +43,22 @@ export function clearAppStorage(storage = tabStorage()): boolean {
   }
 }
 
+// Notify other dashboards without keeping a separate account record.
+export function notifyTabs(key: string, value: string): boolean {
+  const storage = browserStorage();
+  if (!storage) return false;
+  try {
+    storage.setItem(key, value);
+    storage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function disconnectBrowser(): boolean {
   const tabCleared = clearAppStorage();
   const storage = browserStorage();
   if (!storage || !clearAppStorage(storage)) return false;
-  try {
-    // Tell other open dashboards to abort requests before they refill the cache.
-    storage.setItem(DISCONNECT_KEY, "1");
-    storage.removeItem(DISCONNECT_KEY);
-  } catch {
-    return false;
-  }
-  return tabCleared;
+  return notifyTabs(DISCONNECT_KEY, "1") && tabCleared;
 }

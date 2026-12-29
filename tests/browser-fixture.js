@@ -166,7 +166,9 @@
       failNextCheck = false;
       return new Response("{}", { status: 500 });
     }
-    if (url.endsWith("/user")) data = { user: { id: "fictional-user" } };
+    if (url.endsWith("/user")) data = {
+      user: { id: params.has("other-account") ? "second-user" : "fictional-user" },
+    };
     else if (url.endsWith("/plans"))
       data = {
         plans: [
@@ -339,10 +341,15 @@
         document.documentElement.dataset.checkResult = "PASS spending progress and saved view";
         return;
       }
-      if (params.has("shared-cache") || params.has("disconnect-peer")) {
+      if (["shared-cache", "disconnect-peer", "account-switch", "other-account"]
+        .some((key) => params.has(key))) {
         check(savedMonths().length === 108, "Loaded shared spending cache");
         if (params.has("disconnect-peer")) {
           [...document.querySelectorAll("button")].find((b) => b.textContent === "Disconnect and clear data").click();
+        } else if (params.has("other-account")) {
+          check(requests.filter((r) => r.url.includes("/months/")).length === 108,
+            "Another account must fetch its own months");
+          document.documentElement.dataset.checkResult = "PASS independent account";
         } else {
           document.documentElement.dataset.checkResult = "PASS shared browser cache and cross-tab logout";
         }
@@ -797,6 +804,8 @@
         "Refresh failure keeps money hidden",
       );
       const planSelect = document.querySelector(".app-nav select");
+      document.querySelector('[data-category="2"]').click();
+      document.querySelector('[data-year="2018"]').click();
       planSelect.value = "fictional-second-plan";
       planSelect.dispatchEvent(new Event("change", { bubbles: true }));
       for (let i = 0; i < 80; i++) {
@@ -824,6 +833,31 @@
             $("chart").innerHTML,
         ),
         "Plan switching does not reveal amounts",
+      );
+      check(
+        savedMonths().length === 216 && selectedYears().length === 9 &&
+          document.querySelector('[data-category="2"]').checked,
+        "Two plans keep separate monthly data and filter selections",
+      );
+      document.querySelector('[data-year="2019"]').click();
+      const beforeReturn = requests.length;
+      const secondChart = $("chart");
+      planSelect.value = "fictional-plan";
+      planSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      check(
+        await waitForLayout(() => !secondChart.isConnected && $("chart")?.querySelector("svg")),
+        "The original plan renders again",
+      );
+      check(
+        requests.length === beforeReturn && savedMonths().length === 216,
+        "Returning to a fresh plan makes zero requests and preserves both caches",
+      );
+      check(
+        !document.querySelector('[data-year="2018"]').checked &&
+          document.querySelector('[data-year="2019"]').checked &&
+          !document.querySelector('[data-category="2"]').checked &&
+          $("percent").getAttribute("aria-pressed") === "true",
+        "Returning restores the first plan's filters and keeps amounts hidden",
       );
       const buttons = [...document.querySelectorAll("button")];
       buttons

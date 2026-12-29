@@ -1,10 +1,11 @@
 import { browserStorage } from "./browser-storage";
 import type { Category } from "./data";
-import type { TabCache } from "./session-cache";
+import { planScope, type TabCache } from "./session-cache";
 
 const PREFIX = "sankey-yoy.month.";
 const HOUR = 60 * 60 * 1000;
 const TWO_DAYS = 48 * HOUR;
+const monthKey = (owner: string, id: string) => PREFIX + owner + "." + id;
 
 export type CachedMonth = {
   month: string;
@@ -43,8 +44,10 @@ function readEntry(storage: Storage, key: string): Entry | null {
     const entry = JSON.parse(raw);
     if (
       fresh(entry, Date.now()) &&
-      entry.owner &&
-      PREFIX + entry.value?.month === key
+      /^[a-f0-9]{64}$/.test(entry.owner) &&
+      /^\d{4}-\d{2}-01$/.test(entry.value?.month) &&
+      (key === monthKey(entry.owner, entry.value.month) ||
+        key === PREFIX + entry.value.month)
     ) return entry;
   } catch {
     // Drop damaged records just like expired ones.
@@ -53,20 +56,43 @@ function readEntry(storage: Storage, key: string): Entry | null {
   return null;
 }
 
-// Browsers can't run cleanup while the site is closed. Prune on return and
-// before opening a different account, plan or revision. Never extend on read.
-export function pruneMonths(owner?: string): boolean {
+// A verified catalog covers all accessible plans, including unopened ones.
+// Without it, only discard expired or damaged entries.
+export function pruneMonths(owners?: ReadonlySet<string>, renew = false): boolean {
   const storage = browserStorage();
   if (!storage) return false;
   let found = false;
   try {
-    for (let i = storage.length - 1; i >= 0; i--) {
+    const keys: string[] = [];
+    for (let i = 0; i < storage.length; i++) {
       const key = storage.key(i);
-      if (!key?.startsWith(PREFIX)) continue;
+      if (key?.startsWith(PREFIX)) keys.push(key);
+    }
+    const expiresAt = Date.now() + TWO_DAYS;
+    for (const key of keys) {
       const entry = readEntry(storage, key);
       if (!entry) continue;
-      if (owner !== undefined && entry.owner !== owner) storage.removeItem(key);
-      else found = true;
+      if (owners && !owners.has(entry.owner)) {
+        storage.removeItem(key);
+        continue;
+      }
+      found = true;
+      // Move old single-plan keys without extending their original lifetime.
+      const target = monthKey(entry.owner, entry.value.month);
+      if (target !== key) {
+        storage.removeItem(key);
+        if (storage.getItem(target) !== null) continue;
+      }
+      // The one-hour deadline sticks even across a calendar rollover.
+      const extend = owners && renew && !entry.recent;
+      if (target !== key || extend) {
+        if (extend) entry.expiresAt = expiresAt;
+        try {
+          storage.setItem(target, JSON.stringify(entry));
+        } catch {
+          // A full browser must not prevent cleanup of other plans.
+        }
+      }
     }
   } catch {
     // Leave the clear-data control available if the browser blocks inspection.
@@ -77,13 +103,15 @@ export function pruneMonths(owner?: string): boolean {
 
 export class MonthCache {
   private storage = browserStorage();
+  private tabPrefix: string;
 
   constructor(
     private tab: TabCache,
+    planId: string,
     private owner: string,
     private calendar: Date,
-    private renew: boolean,
   ) {
+    this.tabPrefix = planScope(planId) + "month.";
     if (!this.storage) tab.available = false;
   }
 
@@ -91,20 +119,16 @@ export class MonthCache {
     let entry: Entry | null = null;
     if (this.storage && this.owner) {
       try {
-        entry = readEntry(this.storage, PREFIX + id);
+        entry = readEntry(this.storage, monthKey(this.owner, id));
       } catch {
         this.tab.available = false;
       }
     }
     if (!entry || entry.owner !== this.owner)
-      entry = this.tab.read<Entry>("plan.month." + id);
+      entry = this.tab.read<Entry>(this.tabPrefix + id);
     if (!entry || entry.owner !== this.owner || !fresh(entry, Date.now()))
       return null;
     if (!entry.recent && isRecent(id, this.calendar)) return null;
-    // A month fetched under the one-hour rule must expire even if the
-    // calendar rolls over before the next login.
-    if (this.renew && !entry.recent)
-      this.save(id, { ...entry, expiresAt: Date.now() + TWO_DAYS });
     return entry.value;
   }
 
@@ -121,17 +145,17 @@ export class MonthCache {
   private save(id: string, entry: Entry) {
     if (this.storage && this.owner) {
       try {
-        this.storage.setItem(PREFIX + id, JSON.stringify(entry));
+        this.storage.setItem(monthKey(this.owner, id), JSON.stringify(entry));
         return;
       } catch {
         this.tab.available = false;
         try {
-          this.storage.removeItem(PREFIX + id);
+          this.storage.removeItem(monthKey(this.owner, id));
         } catch {
           // Browser storage is blocked. Fall back to the current tab.
         }
       }
     }
-    this.tab.write("plan.month." + id, entry);
+    this.tab.write(this.tabPrefix + id, entry);
   }
 }
