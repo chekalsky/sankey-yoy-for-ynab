@@ -562,8 +562,8 @@ function App() {
         <>
           {savedMonths > 0 && !busy && (
             <p className="history-notice" role="status">
-              Using saved categories for {savedMonths} {savedMonths === 1 ? "month" : "months"} with
-              matching spending totals. Select <strong>Refresh</strong> to check for category changes.
+              Using cached data for previous {savedMonths} {savedMonths === 1 ? "month" : "months"}.
+              Select <strong>Refresh</strong> to force update the data.
             </p>
           )}
           {!cacheAvailable && (
