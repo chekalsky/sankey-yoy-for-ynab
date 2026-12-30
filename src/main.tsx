@@ -18,6 +18,7 @@ import { ACCOUNT_KEY, canSaveSession, DISCONNECT_KEY } from "./browser-storage";
 import { privateLabel } from "./privacy";
 import { type SavedView } from "./view";
 import { Recovery } from "./Recovery";
+import { PrivacyPage } from "./PrivacyPage";
 import { mountDashboard } from "./dashboard.js";
 import markup from "./dashboard.html?raw";
 import { exampleData } from "./example";
@@ -51,95 +52,6 @@ function Footer() {
         trademarks of YNAB.
       </p>
     </footer>
-  );
-}
-function Privacy() {
-  return (
-    <main className="document">
-      <a href="/">Sankey YoY for YNAB</a>
-      <h1>Privacy</h1>
-      <p>Last updated 29 December 2026.</p>
-      <h2>Purpose and access</h2>
-      <p>
-        This app compares your category spending across calendar years. It
-        requests read-only OAuth access to your YNAB user ID, plan list,
-        category groups and categories, monthly category activity, and currency
-        settings. Monthly API responses also contain assigned amounts,
-        balances, and notes. We discard these unused fields. We do not request
-        the transaction register and never write changes to YNAB.
-      </p>
-      <h2>Local processing and retention</h2>
-      <p>
-        Your browser communicates directly with api.ynab.com. This tab’s
-        sessionStorage holds your access token, pending sign-in request,
-        user ID, plan and category details, and view preferences. Your session
-        expires within two hours. Closing the tab normally ends the session,
-        though your browser may restore it.
-      </p>
-      <p>
-        To speed up your next visit, this browser saves monthly spending
-        summaries in localStorage. They include monthly spending totals,
-        category IDs, activity amounts and names for categories missing from
-        the current list. We use a fingerprint of your YNAB user ID and plan ID
-        to match summaries to your account and plan. A second fingerprint
-        includes the plan modification time to check for changes.
-      </p>
-      <p>
-        The current and previous calendar months expire one hour after download.
-        Older months expire after two days. Each successful login restarts
-        that two-day window for unexpired summaries that match the current
-        version of a plan you can still access.
-        If the plan changed, we can reuse older months with matching spending
-        totals until their existing expiry. Use Refresh to check for category
-        edits that left those totals unchanged.
-      </p>
-      <p>
-        Closing the tab or letting your session expire keeps these summaries.
-        Expired entries are removed when the app next checks the cache.
-        Switching plans keeps each plan’s summaries separate. Signing in with
-        another YNAB account clears the previous account’s summaries and ends
-        its sessions in other tabs.
-      </p>
-      <p>
-        The app does not encrypt the cache. It relies on your browser and
-        device protections. If browser storage is full or unavailable, the app
-        can keep summaries in this tab or in memory.
-      </p>
-      <p>
-        Cloudflare Pages serves the static application and receives ordinary
-        website requests, including network metadata such as an IP address.
-        Financial data and access tokens are never sent to the app host.
-        Cloudflare currently adds browser network-error reporting headers;
-        connectivity reports can include request URLs and timings. The app
-        itself includes no analytics, advertising, tracking pixels, or remote
-        error reporting. We do not sell your data or pass YNAB data to third
-        parties.
-      </p>
-      <h2>Downloads and deletion</h2>
-      <p>
-        PNG and CSV files are generated on your device when you request them.
-        Amounts mode includes money values. Percentage mode uses category shares
-        and indexed year totals, hiding calculated amounts and recognizable
-        currency-labelled amounts in names. Plan and category names remain
-        visible; unlabelled numbers in names may remain. Downloads remain on
-        your device until you delete them.
-      </p>
-      <p>
-        Click “Disconnect and clear data” to erase the app’s session, cached
-        summaries and preferences. After your session expires, use “Clear saved
-        data” on the connection page. You can also clear this site’s browser
-        data, and revoke authorization in{" "}
-        <a href="https://app.ynab.com/settings">YNAB Account Settings</a>. For
-        privacy or deletion requests,{" "}
-        <a href="https://chekalsky.com">contact Ilya Chekalsky</a>. We retain no
-        server-side financial records.
-      </p>
-      <p>
-        Before accessing new data types or changing the purpose of processing,
-        we will update this policy and request renewed consent.
-      </p>
-      <Footer />
-    </main>
   );
 }
 function Preview() {
@@ -432,7 +344,23 @@ function App() {
       });
     return () => controller.abort();
   }, [token, planId, retry]);
-  if (privacyRoute) return <Privacy />;
+  if (privacyRoute)
+    return (
+      <div className="policy-page">
+        <header>
+          <a className="skip" href="#policy">Skip to policy</a>
+          <AppBrand />
+          <a className="policy-back" href="/">
+            <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M14 8H2m5-5L2 8l5 5" />
+            </svg>
+            Back to app
+          </a>
+        </header>
+        <PrivacyPage />
+        <Footer />
+      </div>
+    );
   if (!token)
     return (
       <>

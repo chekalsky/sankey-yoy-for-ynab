@@ -1,0 +1,163 @@
+/* Keep keyboard focus in view immediately when jumping between distant links. */
+html:has(.policy-page) { scroll-behavior: auto; }
+
+.policy-page {
+  max-width: 1064px;
+  margin: auto;
+  padding: 0 32px;
+}
+
+.policy-page > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 18px;
+}
+
+.policy-page .skip { left: max(16px, 50% - 500px); }
+
+.policy-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.policy-back svg { transition: transform .16s; }
+.policy-back:hover svg { transform: translateX(-3px); }
+.policy-page a { text-underline-offset: 3px; }
+.policy-page a:hover { text-decoration: underline; }
+
+.policy-intro {
+  padding: 36px 40px;
+  border-radius: 12px;
+  background: #f0f5ff url("./privacy-flow.svg") right center / auto 100% no-repeat;
+}
+
+.policy-intro h1 {
+  font-size: clamp(36px, 5vw, 48px);
+  letter-spacing: -.04em;
+  line-height: 1.1;
+}
+
+.policy-intro p {
+  max-width: min(52%, 38ch);
+  text-wrap: balance;
+  font-size: 18px;
+  line-height: 1.45;
+  margin: 12px 0 18px;
+}
+
+.policy-intro small { font-size: 13px; color: var(--muted); }
+
+.policy-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: clamp(32px, 6vw, 80px);
+  align-items: start;
+  margin-block: 48px 56px;
+}
+
+.policy-contents {
+  position: sticky;
+  top: 32px;
+  font-size: 14px;
+}
+
+.policy-contents > span {
+  display: block;
+  font-weight: 600;
+  margin: 4px 0 14px;
+}
+
+.policy-contents button { display: none; }
+
+.policy-contents a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding-left: 16px;
+  border-left: 2px solid var(--line);
+  text-decoration: none;
+  color: var(--muted);
+  transition: color .16s, border-color .16s;
+}
+
+.policy-contents a:hover, .policy-contents a[aria-current] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.policy-contents a[aria-current] { font-weight: 600; }
+.policy-layout article { font-size: 16px; line-height: 1.7; color: var(--rail-text); }
+.policy-layout h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 24px;
+  line-height: 1.25;
+  letter-spacing: -.025em;
+  font-weight: 600;
+}
+
+.policy-layout section + section {
+  border-top: 1px solid var(--line);
+  margin-top: 32px;
+  padding-top: 32px;
+}
+
+.policy-layout p { margin: 14px 0 0; overflow-wrap: anywhere; }
+.policy-layout strong { font-weight: 600; }
+.policy-page > .legal { padding-inline: 0; font-size: 12px; }
+.policy-page .legal nav a { display: inline-flex; align-items: center; min-height: 44px; }
+
+@media (max-width: 900px) {
+  .policy-intro { padding: 28px; background-size: 50% auto; }
+  .policy-layout { grid-template-columns: 184px minmax(0, 1fr); gap: 28px; }
+  .policy-contents a { padding-left: 10px; }
+}
+
+@media (max-width: 740px) {
+  .policy-page { padding-inline: 20px; }
+  .policy-page > header { padding-block: 10px; }
+  .policy-intro { padding: 24px 20px; background-size: 190px auto; background-position: right -24px top -1px; }
+  .policy-intro p { max-width: 36ch; margin: 18px 0 12px; font-size: 16px; }
+  .policy-layout { display: block; margin-block: 12px 36px; }
+  .policy-contents { position: static; border-bottom: 1px solid var(--line); margin-bottom: 24px; }
+  .policy-contents > span, .policy-contents button[aria-expanded="false"] + div { display: none; }
+  .policy-contents button {
+    display: flex;
+    justify-content: space-between;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    min-height: 48px;
+    font-size: 14px;
+    color: var(--accent);
+  }
+  .policy-contents button[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .policy-contents div { padding-bottom: 12px; }
+  .policy-layout h2 { font-size: 21px; }
+  .policy-layout section + section { padding-top: 24px; margin-top: 24px; }
+}
+
+@media (max-width: 400px) {
+  .policy-page { padding-inline: 16px; }
+  .policy-page .app-brand { gap: 6px; font-size: 15px; }
+  .policy-page .app-brand span span, .policy-back { font-size: 12px; }
+  .policy-back { gap: 4px; }
+  .policy-intro { background-size: 160px auto; background-position: right -20px top 5px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .policy-back svg, .policy-contents a { transition: none; }
+}
+
+@media print {
+  .policy-back, .policy-contents, .policy-page .legal nav { display: none; }
+  .policy-layout { display: block; margin-block: 24px; }
+  .policy-intro { padding: 0; background: none; }
+  .policy-intro p { max-width: none; }
+  .policy-layout h2 { break-after: avoid; }
+}

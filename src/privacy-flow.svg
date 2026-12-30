@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 216" fill="none">
+  <defs>
+    <linearGradient id="fade">
+      <stop stop-color="#f0f5ff"/>
+      <stop offset="1" stop-color="#f0f5ff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <g stroke-width="32">
+    <path d="M0 16C164 16 132 84 268 84S348 15 460 15" stroke="#bfd6ff"/>
+    <path d="M0 93C160 93 164 112 268 112S352 92 460 92" stroke="#81affb" stroke-width="18"/>
+    <path d="M0 165C150 165 130 127 268 127S352 198 460 198" stroke="#8acaca"/>
+    <path d="M0 210C134 210 166 152 268 152S390 132 460 132" stroke="#bce6e6" stroke-width="12"/>
+  </g>
+  <path fill="url(#fade)" d="M0 0h228v216H0z"/>
+  <path d="M270 36c20 13 40 20 60 24v45q0 51-60 78-60-27-60-78V60c20-4 40-11 60-24Z" fill="#245dd0" stroke="#f0f5ff" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M270 51c15 9 31 15 46 19v35q0 40-46 63Z" fill="#3874e1"/>
+  <path d="m248 106 15 15 31-33" stroke="white" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
