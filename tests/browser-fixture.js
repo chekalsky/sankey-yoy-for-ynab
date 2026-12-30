@@ -4,6 +4,14 @@
     params.set("preview", "");
     params.set("comparison", "");
   }
+  // The diagnostic HTML embeds this fixture. Run the app at its public URL,
+  // then restore the harness URL before a real reload so the mocks survive.
+  const harness = location.pathname + location.search;
+  history.replaceState(null, "", location.hash ? "/" + location.hash : "/app" + location.search);
+  function reloadFixture(hash = "") {
+    history.replaceState(null, "", harness + hash);
+    location.reload();
+  }
   const RealDate = Date;
   let started = RealDate.now();
   try {
@@ -236,10 +244,10 @@
     if (params.has("reconnect") && document.querySelector(".connect")) {
       clearInterval(poll);
       const clear = [...document.querySelectorAll("button")].find((b) => b.textContent === "Clear saved data");
-      if (!clear || sessionStorage.getItem("sankey-yoy.token") || savedMonths().length !== 106 ||
+      if (location.pathname !== "/" || !clear || sessionStorage.getItem("sankey-yoy.token") || savedMonths().length !== 106 ||
           requests.some((r) => r.url.includes("api.ynab.com")) || document.querySelector("#chart"))
         return fail("Automatic expiry must hide the dashboard and preserve only older months");
-      if (document.querySelector(".fine").textContent !== 'Read-only access. Your data is cached in this browser for up to 2 days to avoid rate-limiting from YNAB. Click "Disconnect" anytime to forget all data. Privacy')
+      if (document.querySelector(".fine").textContent !== 'Read-only access. Your data is cached in this browser for up to 2 days to avoid rate-limiting from YNAB. Click "Disconnect" anytime to clear all data from the browser cache. Privacy')
         return fail("Connection screen retention notice");
       if (sessionStorage.getItem("fictional.reconnect") === "clear") {
         clear.click();
@@ -249,8 +257,7 @@
       } else {
         sessionStorage.setItem("sankey-yoy.state", JSON.stringify({ value: "return", created: Date.now() }));
         sessionStorage.setItem("fictional.reconnect", "connected");
-        history.replaceState(null, "", "?" + params + "#access_token=second-fictional-token&token_type=bearer&expires_in=7200&state=return");
-        location.reload();
+        reloadFixture("#access_token=second-fictional-token&token_type=bearer&expires_in=7200&state=return");
       }
       return;
     }
@@ -362,6 +369,7 @@
       if (params.has("reconnect")) {
         const returning = sessionStorage.getItem("fictional.reconnect") === "connected";
         const months = requests.filter((r) => r.url.includes("/months/"));
+        check(location.pathname === "/app" && !location.hash, "Dashboard URL after authorization");
         check(savedMonths().length === 108, "Nine years stored");
         if (returning) {
           const expected = ["2026-11-01", "2026-12-01"];
@@ -384,9 +392,7 @@
         }
         sessionStorage.setItem("fictional.clock-start", String(started - 3 * 3600000));
         sessionStorage.setItem("fictional.reconnect", returning ? "clear" : "expired");
-        // The real OAuth callback strips the query along with the token.
-        history.replaceState(null, "", "?" + params);
-        location.reload();
+        reloadFixture();
         return;
       }
       const selectedYears = () => [...document.querySelectorAll("[data-year]")].filter((input) => input.checked);
@@ -485,7 +491,7 @@
             "Storage failure is shown immediately",
           );
           sessionStorage.setItem("fictional.reload-check", "ready");
-          location.reload();
+          reloadFixture();
           return;
         }
         check(
@@ -802,7 +808,7 @@
           $(id).dispatchEvent(new Event("change", { bubbles: true }));
         }
         sessionStorage.setItem("fictional.reload-check", "ready");
-        location.reload();
+        reloadFixture();
         return;
       }
       const beforeRefresh = requests.length;
@@ -919,6 +925,7 @@
           !document.querySelector("#chart") && !savedMonths().length,
         "Disconnect erases session, browser summaries and chart",
       );
+      check(location.pathname === "/" && !location.search, "Disconnect returns home");
       check(document.querySelector('.connect-actions a[href="/example"]')?.textContent === "Try Demo", "The main page links to the public demo");
       sessionStorage.removeItem("fictional.reload-check");
       const banner = document.createElement("p");

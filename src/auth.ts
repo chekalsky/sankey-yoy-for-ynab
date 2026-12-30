@@ -96,5 +96,7 @@ export function captureCallback(): string | null {
   } catch {
     return "This browser could not save the connection. Enable session storage for this site and connect again.";
   }
+  // Keep the registered callback at / and never put credentials in the dashboard URL.
+  history.replaceState(null, "", "/app");
   return null;
 }

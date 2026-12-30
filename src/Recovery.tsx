@@ -3,9 +3,9 @@ import { clearSession } from "./auth";
 
 export class Recovery extends Component<
   { children: ReactNode },
-  { failed: boolean; cleared: boolean | null }
+  { failed: boolean; clearFailed: boolean }
 > {
-  state = { failed: false, cleared: null as boolean | null };
+  state = { failed: false, clearFailed: false };
   static getDerivedStateFromError() {
     return { failed: true };
   }
@@ -20,18 +20,17 @@ export class Recovery extends Component<
           in this browser.
         </p>
         <div className="recovery-actions">
-          <a href="/">Reload page</a>
-          <button onClick={() => this.setState({ cleared: clearSession() })}>
+          <a href={location.pathname}>Reload page</a>
+          <button onClick={() => {
+            if (clearSession()) location.replace("/");
+            else this.setState({ clearFailed: true });
+          }}>
             Disconnect and clear data
           </button>
           <a href="/privacy">Privacy</a>
         </div>
-        {this.state.cleared !== null && (
-          <p>
-            {this.state.cleared
-              ? "Local data cleared. Reload to connect again."
-              : "Browser storage could not be cleared. Clear this site’s data in your browser settings."}
-          </p>
+        {this.state.clearFailed && (
+          <p>Browser storage could not be cleared. Clear this site’s data in your browser settings.</p>
         )}
       </main>
     );

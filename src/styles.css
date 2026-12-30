@@ -1,10 +1,6 @@
-.connect,.document{max-width:820px;margin:0 auto;padding:64px 32px 32px}.connect h1{font-size:clamp(2rem,4vw,3rem);max-width:22ch;line-height:1.13;margin:14px 0 24px}.connect>p{max-width:62ch}.eyebrow{font-weight:600;color:#245dd0}.primary{background:#245dd0;color:#fff;padding:12px 22px;font-size:1rem;min-height:44px}.primary:hover{background:#174ab2;color:white}.preview{margin:32px 0;background:#f5f7fa;padding:20px;border-radius:8px}.preview svg{width:100%;display:block}.fine{font-size:.875rem;color:#586a80}.legal{font-size:11px;color:#586a80;padding:24px 32px;border-top:1px solid #e4e9ef;max-width:1200px;margin:32px auto 0}.legal p{max-width:105ch}.legal nav{display:flex;gap:24px;font-size:13px;margin-bottom:16px}a{color:#245dd0}.loading{padding:24px 32px;max-width:850px;margin:auto}.message{padding:12px;background:#f9f4e8;color:#72581e}.document h1{font-size:2rem;margin:24px 0}.document h2{font-size:1.2rem;margin-top:32px}.document p{line-height:1.7}@media(max-width:600px){.connect,.document{padding:32px 20px}.legal{padding:20px 16px}.preview{padding:12px}.connect h1{font-size:2rem}}
-.landing-brand{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}
-.connect-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.example-link{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:12px 18px;border:1px solid #becbda;border-radius:6px;font-weight:500;text-decoration:none}
-.example-link:hover{background:#edf3fd;border-color:#9bb2d6}
+.document{max-width:820px;margin:0 auto;padding:64px 32px 32px}.legal{font-size:11px;color:#586a80;padding:24px 32px;border-top:1px solid #e4e9ef;max-width:1200px;margin:32px auto 0}.legal p{max-width:105ch}.legal nav{display:flex;gap:24px;font-size:13px;margin-bottom:16px}a{color:#245dd0}.loading{padding:24px 32px;max-width:850px;margin:auto}.message{padding:12px;background:#f9f4e8;color:#72581e}.document h1{font-size:2rem;margin:24px 0}.document h2{font-size:1.2rem;margin-top:32px}.document p{line-height:1.7}@media(max-width:600px){.document{padding:32px 20px}.legal{padding:20px 16px}}
 .example-label{color:var(--muted);font-size:.875rem}
-@media(max-width:600px){.connect-actions>*{width:100%}.legal nav{gap:20px;flex-wrap:wrap}}
+@media(max-width:600px){.legal nav{gap:20px;flex-wrap:wrap}}
 
 .layout>.legal{grid-column:2;max-width:none;margin:0;padding-inline:32px}
 @media(min-width:1700px){.layout>.legal{padding-inline:40px}}
@@ -40,7 +36,7 @@
   letter-spacing: -.035em;
 }
 
-.landing-brand img { display: block; }
+
 .app-brand span span { color: var(--muted); font-size: 14px; font-weight: 500; letter-spacing: -.01em; }
 
 .plan-chooser {
@@ -137,13 +133,41 @@
   .example-nav nav { grid-area: auto / 1 / auto / -1; justify-self: start; }
 }
 
-@media (max-width: 360px) {
-  .landing-brand { gap: 8px; }
-  .landing-brand .app-brand { gap: 6px; font-size: 15px; }
-  .landing-brand .app-brand span span { font-size: 12px; }
-}
-
 @media (forced-colors: active) {
   .plan-chooser select { appearance: auto; padding-right: 8px; }
   .plan-chooser svg { display: none; }
+}
+
+/* Keep keyboard focus in view immediately when jumping between distant links. */
+html:has(.public-page) { scroll-behavior: auto; }
+
+.public-page {
+  max-width: 1064px;
+  margin: auto;
+  padding: 0 32px;
+}
+
+.public-page > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 18px;
+}
+
+.public-page .skip { left: max(16px, 50% - 500px); }
+
+.public-page a { text-underline-offset: 3px; }
+.public-page a:hover { text-decoration: underline; }
+.public-page > .legal { padding-inline: 0; font-size: 12px; }
+.public-page .legal nav a { display: inline-flex; align-items: center; min-height: 44px; }
+
+@media (max-width: 740px) {
+  .public-page { padding-inline: 20px; }
+  .public-page > header { padding-block: 10px; }
+}
+
+@media (max-width: 400px) {
+  .public-page { padding-inline: 16px; }
+  .public-page .app-brand { gap: 6px; font-size: 15px; }
+  .public-page .app-brand span span { font-size: 12px; }
 }

@@ -18,6 +18,7 @@ import { ACCOUNT_KEY, canSaveSession, DISCONNECT_KEY } from "./browser-storage";
 import { privateLabel } from "./privacy";
 import { type SavedView } from "./view";
 import { Recovery } from "./Recovery";
+import { LandingPage } from "./LandingPage";
 import { PrivacyPage } from "./PrivacyPage";
 import { mountDashboard } from "./dashboard.js";
 import markup from "./dashboard.html?raw";
@@ -25,9 +26,13 @@ import { exampleData } from "./example";
 import "./dashboard.css";
 import "./styles.css";
 
-const exampleRoute = location.pathname.replace(/\/$/, "") === "/example";
-const callbackError = exampleRoute ? null : captureCallback();
-const privacyRoute = location.pathname.replace(/\/$/, "") === "/privacy";
+// Consume the OAuth fragment before deciding which page to render.
+const callbackError = location.pathname === "/" ? captureCallback() : null;
+const path = location.pathname.replace(/\/$/, "");
+const dashboardRoute = path === "/app";
+const exampleRoute = path === "/example";
+const privacyRoute = path === "/privacy";
+const homeTitle = "Sankey YoY for YNAB";
 const SOURCE = "https://github.com/chekalsky/sankey-yoy-for-ynab";
 function Footer() {
   return (
@@ -36,7 +41,7 @@ function Footer() {
         <a href="/privacy">Privacy</a>
         <a href="/example">Demo</a>
         <a href={SOURCE} target="_blank" rel="noopener noreferrer">
-          Source
+          Source Code
         </a>
         <a href="https://chekalsky.com">Contact</a>
       </nav>
@@ -52,43 +57,6 @@ function Footer() {
         trademarks of YNAB.
       </p>
     </footer>
-  );
-}
-function Preview() {
-  return (
-    <figure
-      className="preview"
-      aria-label="Fictional demo of category spending across three years"
-    >
-      <svg viewBox="0 0 640 260" role="img">
-        <g fill="#007f86" opacity=".24">
-          <path d="M30 50C200 50 200 65 320 65S480 45 600 45V120C480 120 450 140 320 140S180 130 30 130Z" />
-          <path
-            fill="#b46b00"
-            d="M30 140C180 140 200 155 320 155S480 140 600 140V175C480 175 450 195 320 195S180 180 30 180Z"
-          />
-          <path fill="#c3475c" d="M30 200C180 200 200 215 320 215S480 195 600 195V240C480 240 450 250 320 250S180 235 30 235Z" />
-        </g>
-        <g fill="#172b44" fontSize="16">
-          <text x="30" y="25">
-            2023
-          </text>
-          <text x="310" y="25">
-            2024
-          </text>
-          <text x="580" y="25">
-            2025
-          </text>
-          <text x="45" y="90">
-            🏡 Everyday living
-          </text>
-          <text x="45" y="165">
-            🌿 Life &amp; leisure
-          </text>
-          <text x="45" y="225">🌱 Savings &amp; goals</text>
-        </g>
-      </svg>
-    </figure>
   );
 }
 function Dashboard({
@@ -145,7 +113,7 @@ function Example() {
         <a className="skip" href="#workspace">Skip to comparison</a>
         <AppBrand />
         <span className="example-label">Fictional household</span>
-        <nav><a href="/">Back to app</a><a href="/privacy">Privacy</a></nav>
+        <nav><a href="/app">Back to app</a><a href="/privacy">Privacy</a></nav>
       </header>
       <Dashboard data={exampleData} />
     </>
@@ -173,6 +141,18 @@ function App() {
   const request = useRef<AbortController | null>(null);
   const loadedPlan = useRef("");
   useEffect(() => {
+    if (privacyRoute) return;
+    if (dashboardRoute && !token) history.replaceState(null, "", "/");
+    document.title = dashboardRoute && token ? "Dashboard · " + homeTitle : homeTitle;
+    // A prior document restored by Back may predate a disconnect or a new login.
+    function onShow(event: PageTransitionEvent) {
+      if (event.persisted) location.reload();
+    }
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, [token]);
+  useEffect(() => {
+    if (token || privacyRoute) return;
     const controller = new AbortController();
     fetch("/config.json", { signal: controller.signal, cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject()))
@@ -191,7 +171,7 @@ function App() {
         }
       });
     return () => controller.abort();
-  }, []);
+  }, [token]);
   function endSession(erase: boolean, message = "") {
     request.current?.abort();
     const cleared = erase ? clearSession() : expireSession();
@@ -219,7 +199,8 @@ function App() {
       if (event.key === DISCONNECT_KEY) endSession(false);
       if (event.key === ACCOUNT_KEY) {
         const active = session.current;
-        const account = active?.cache.read<string>("account");
+        const cache = active?.cache ?? (token ? await openTabCache(token) : null);
+        const account = cache?.read<string>("account");
         if (
           account &&
           (await fingerprint(account)) !== event.newValue &&
@@ -230,7 +211,7 @@ function App() {
     }
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, []);
+  }, [token]);
   function retryLoading(refresh = false) {
     if (refresh || !planId) refreshRequested.current = true;
     if (planId) setRetry((r) => r + 1);
@@ -258,7 +239,7 @@ function App() {
     return () => clearTimeout(timer);
   }, [rateLimitUntil]);
   useEffect(() => {
-    if (!token || privacyRoute) return;
+    if (!token || !dashboardRoute) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
@@ -305,13 +286,7 @@ function App() {
     return () => controller.abort();
   }, [token]);
   useEffect(() => {
-    if (
-      !token ||
-      !planId ||
-      !session.current ||
-      privacyRoute
-    )
-      return;
+    if (!dashboardRoute || !token || !planId || !session.current) return;
     const controller = new AbortController();
     request.current = controller;
     const connection = session.current;
@@ -346,11 +321,11 @@ function App() {
   }, [token, planId, retry]);
   if (privacyRoute)
     return (
-      <div className="policy-page">
+      <div className="public-page policy-page">
         <header>
           <a className="skip" href="#policy">Skip to policy</a>
           <AppBrand />
-          <a className="policy-back" href="/">
+          <a className="policy-back" href="/app">
             <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M14 8H2m5-5L2 8l5 5" />
             </svg>
@@ -361,67 +336,33 @@ function App() {
         <Footer />
       </div>
     );
-  if (!token)
+  if (!dashboardRoute || !token)
     return (
-      <>
-        <main className="connect">
-          <div className="landing-brand">
-            <AppBrand />
-            <a href="https://api.ynab.com">
-              <img
-                src="/works-with-ynab.svg"
-                alt="Works with YNAB"
-                height="40"
-              />
-            </a>
-          </div>
-          <h1>Explore how your spending changed over the years.</h1>
-          <p>
-            Compare your spending categories across years. Your data stays in
-            your browser and is never uploaded anywhere.
-          </p>
-          <Preview />
-          {error && (
-            <p role="alert" className="message">
-              {error}
-            </p>
-          )}
-          <div className="connect-actions">
-            <button
-              className="primary"
-              disabled={!client || !storageReady}
-              onClick={() => {
-                try {
-                  authorize(client);
-                } catch {
-                  setError(
-                    "Browser session storage is required to connect securely.",
-                  );
-                }
-              }}
-            >
-              {configReady ? "Connect to YNAB" : "Connecting…"}
-            </button>
-            <a className="example-link" href="/example">Try Demo</a>
-            {hasSavedData && (
-              <button onClick={() => endSession(true)}>Clear saved data</button>
-            )}
-          </div>
-          <p className="fine">
-            Read-only access. Your data is cached in this browser for up to 2
-            days to avoid rate-limiting from YNAB. Click "Disconnect" anytime
-            to forget all data.{" "}
-            <a href="/privacy">Privacy</a>
-          </p>
-          {!storageReady && (
-            <p className="message" role="status">
-              Browser session storage is unavailable. Allow storage for this
-              site to connect securely. No YNAB data has been requested.
-            </p>
-          )}
-        </main>
+      <div className="public-page landing-page">
+        <header>
+          <a className="skip" href="#start">Skip to content</a>
+          <AppBrand />
+          <a className="ynab-badge" href="https://api.ynab.com">
+            <img src="/works-with-ynab.svg" alt="Works with YNAB" height="40" />
+          </a>
+        </header>
+        <LandingPage
+          signedIn={!!token}
+          configReady={configReady}
+          canConnect={!!client && storageReady}
+          storageReady={storageReady}
+          error={error}
+          onConnect={() => {
+            try {
+              authorize(client);
+            } catch {
+              setError("Browser session storage is required to connect securely.");
+            }
+          }}
+          onClear={hasSavedData && !token ? () => endSession(true) : undefined}
+        />
         <Footer />
-      </>
+      </div>
     );
   return (
     <>

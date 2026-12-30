@@ -63,19 +63,31 @@ try {
     socket.send(JSON.stringify({ id, method, params, sessionId }));
   });
 
+  const callback = "#access_token=fictional-route-token&token_type=bearer&expires_in=3600&state=return";
+  const routes = new Map([
+    ["signed-in", "/?scenario=signed-in"],
+    ["signed-out", "/app?scenario=signed-out"],
+    ["callback", "/?scenario=callback" + callback],
+    ["invalid-callback", "/?scenario=invalid-callback" + callback],
+  ]);
   for (const width of [1440, 390]) {
-    for (const scenario of ["", "progress", "reconnect", "reconnect&modified", "shared-cache", "account-switch", "initial-failure", "storage-failure", "currency=JPY", "blocked-storage", "render-error", "comparison", "comparison&preview", "runner-failure", "example", "example-blocked-storage"]) {
+    for (const scenario of ["", "progress", "reconnect", "reconnect&modified", "shared-cache", "account-switch", "initial-failure", "storage-failure", "currency=JPY", "blocked-storage", "render-error", "comparison", "comparison&preview", "runner-failure", "example", "example-blocked-storage", ...routes.keys()]) {
       const { browserContextId } = await call("Target.createBrowserContext");
       try {
         const { targetId } = await call("Target.createTarget", { url: "about:blank", browserContextId });
         const { sessionId } = await call("Target.attachToTarget", { targetId, flatten: true });
         await call("Emulation.setDeviceMetricsOverride", { width, height: width < 600 ? 844 : 900, deviceScaleFactor: 1, mobile: false }, sessionId);
         const example = scenario.startsWith("example");
-        if (example) {
+        const route = routes.get(scenario);
+        if (example || route) {
+          const fixture = example ? "tests/example-fixture.js" : "tests/routes-fixture.js";
           await call("Page.enable", {}, sessionId);
-          await call("Page.addScriptToEvaluateOnNewDocument", { source: readFileSync("tests/example-fixture.js", "utf8") }, sessionId);
+          await call("Page.addScriptToEvaluateOnNewDocument", { source: readFileSync(fixture, "utf8") }, sessionId);
         }
-        await call("Page.navigate", { url: example ? `${base}/example${scenario === "example-blocked-storage" ? "?blocked-storage" : ""}` : `${base}/check.html${scenario ? "?" + scenario : ""}` }, sessionId);
+        const path = route ?? (example
+          ? `/example${scenario === "example-blocked-storage" ? "?blocked-storage" : ""}`
+          : `/check.html${scenario ? "?" + scenario : ""}`);
+        await call("Page.navigate", { url: base + path }, sessionId);
         const deadline = Date.now() + 20000;
         let result;
         while (Date.now() < deadline) {

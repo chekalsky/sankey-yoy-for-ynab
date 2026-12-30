@@ -6,6 +6,8 @@ Compare your YNAB spending across years in a Sankey chart. Follow a category fro
 
 [Try Demo](https://sankey-yoy-for-ynab.chekalsky.com/example) without connecting to YNAB: 12 categories in three groups, five full years, and invented names and amounts. Filters, comparison controls and exports work as in the connected app. The demo does not read or change your tab's authorization, cache or preferences.
 
+The [homepage](https://sankey-yoy-for-ynab.chekalsky.com/) always shows the fictional preview. After you connect, choose **Open dashboard** or bookmark [the dashboard](https://sankey-yoy-for-ynab.chekalsky.com/app) in the same tab. Opening `/app` without an active session takes you to the homepage, as does disconnecting.
+
 ## What you can do
 
 - Compare selected calendar years, using category groups or individual categories.
@@ -45,7 +47,7 @@ Set these options:
 | Default plan selection | Enabled |
 | Privacy policy URL, if requested | `https://sankey-yoy-for-ynab.chekalsky.com/privacy` |
 
-Use the project’s website or repository URL for its homepage. The localhost redirect above is all you need for this local copy. Keep the trailing slash.
+Use the project’s website or repository URL for its homepage. Keep the callback URL at the site root with the trailing slash. After validating the callback, the app removes the OAuth fragment and opens `/app`.
 
 Copy the **Client ID** from YNAB. This browser app uses the public Client ID; keep the Client Secret out of the project.
 

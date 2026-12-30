@@ -1,0 +1,114 @@
+.ynab-badge { display: flex; align-items: center; min-height: 44px; }
+.landing-intro {
+  display: grid;
+  grid-template-columns: 1fr 1.08fr;
+  align-items: center;
+  gap: clamp(24px, 5vw, 64px);
+  padding: 40px;
+  background: #f0f5ff;
+  border-radius: 12px;
+}
+.landing-copy h1 {
+  font-size: clamp(36px, 4.7vw, 48px);
+  letter-spacing: -.04em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+.landing-copy > p {
+  margin: 20px 0 0;
+  font-size: 17px;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+.landing-copy .message { font-size: 14px; border-radius: var(--radius); }
+.connect-actions { display: flex; gap: 12px; margin-top: 28px; flex-wrap: wrap; }
+.connect-actions > * {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  padding: 10px 20px;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  font-size: 15px;
+  font-weight: 550;
+  text-decoration: none;
+  transition: background-color .16s, border-color .16s;
+}
+.connect-actions .primary { color: white; background: var(--accent); border-color: var(--accent); }
+.connect-actions .primary:enabled:hover, .connect-actions a.primary:hover { background: #174ab2; }
+.connect-actions .example-link:hover { border-color: var(--accent); }
+.landing-page .connect-actions a:hover { text-decoration: none; }
+.demo-chart {
+  margin: 0;
+  min-width: 0;
+  padding: 20px 24px;
+  border-radius: 10px;
+  border: 1px solid #d5e2f6;
+  background: var(--paper);
+  box-shadow: 0 5px 16px #2b57920a;
+  font-variant-numeric: tabular-nums;
+}
+.demo-years { display: flex; justify-content: space-between; gap: 4px; margin: 0 -8px; }
+.demo-years button {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 6px 8px;
+  border-color: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  min-height: 48px;
+}
+.demo-years strong { font-size: 16px; font-weight: 600; color: var(--ink); }
+.demo-years [aria-pressed="true"] { background: var(--accent-wash); }
+.demo-years [aria-pressed="true"], .demo-years [aria-pressed="true"] strong { color: var(--accent); }
+.demo-chart svg { display: block; width: 100%; height: 130px; margin: 14px 0 18px; }
+.demo-chart dl { margin: 0; font-size: 14px; }
+.demo-chart dl div, .demo-chart dt { display: flex; align-items: center; gap: 9px; }
+.demo-chart dl div { justify-content: space-between; padding: 4px 0; }
+.demo-chart dt span { width: 10px; height: 10px; border-radius: 3px; }
+.demo-chart dd { margin: 0; font-weight: 550; }
+.landing-privacy {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+  margin: 36px 40px;
+}
+.landing-privacy svg { width: 30px; color: var(--accent); flex: none; }
+.landing-privacy h2 { font-size: 19px; line-height: 1.3; letter-spacing: -.02em; font-weight: 600; margin: 0; }
+.landing-privacy p { margin: 6px 0 0; max-width: 85ch; color: var(--muted); line-height: 1.6; }
+.landing-privacy button { min-height: 44px; margin-top: 12px; font-size: 14px; }
+@media (max-width: 900px) {
+  .landing-intro { padding: 28px; gap: 24px; }
+  .landing-copy > p { font-size: 16px; }
+  .connect-actions > * { padding-inline: 14px; font-size: 14px; }
+  .demo-chart { padding: 16px; }
+  .landing-privacy { margin-inline: 28px; }
+}
+@media (max-width: 740px) {
+  .landing-intro { grid-template-columns: 1fr; padding: 24px 20px 20px; }
+  .landing-copy > p { margin-top: 14px; }
+  .connect-actions { margin-top: 20px; }
+  .demo-chart svg { height: 110px; }
+  .landing-privacy { margin: 28px 4px; gap: 12px; }
+  .landing-privacy svg { width: 24px; }
+  .landing-privacy h2 { font-size: 17px; }
+}
+@media (max-width: 440px) {
+  .connect-actions > * { flex: auto; }
+  .demo-years strong { font-size: 14px; }
+  .demo-chart { padding: 14px; }
+  .ynab-badge img { height: 32px; }
+}
+@media (max-width: 360px) {
+  .landing-intro { padding-inline: 14px; }
+  .landing-copy h1 { font-size: 32px; }
+  .connect-actions > * { padding-inline: 10px; }
+  .demo-chart dl { font-size: 13px; }
+}
+@media (forced-colors: active) {
+  .demo-years [aria-pressed="true"] { border-color: Highlight; }
+  .demo-chart svg { forced-color-adjust: none; }
+}
