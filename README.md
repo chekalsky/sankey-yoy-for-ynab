@@ -2,11 +2,17 @@
 
 Compare your YNAB spending across years in a Sankey chart. Follow a category from one year to the next, narrow the view to the things you care about, and export the comparison.
 
-**[Try the app](https://sankey-yoy-for-ynab.chekalsky.com/) · [Privacy](https://sankey-yoy-for-ynab.chekalsky.com/privacy) · [Report a problem](https://github.com/chekalsky/sankey-yoy-for-ynab/issues)**
+**[Sankey Year over Year](https://tools-for-ynab.chekalsky.com/sankey-yoy) · [Demo](https://tools-for-ynab.chekalsky.com/demo/sankey-yoy) · [Privacy](https://tools-for-ynab.chekalsky.com/privacy)**
 
-[Try Demo](https://sankey-yoy-for-ynab.chekalsky.com/example) without connecting to YNAB: 12 categories in three groups, five full years, and invented names and amounts. Filters, comparison controls and exports work as in the connected app. The demo does not read or change your tab's authorization, cache or preferences.
+The hosted app moved to [Tools for YNAB from Chekalsky](https://tools-for-ynab.chekalsky.com/). Old bookmarks redirect to the corresponding pages. Connect again on the new site because browser sessions, cached data and preferences stay on the original domain.
 
-The [homepage](https://sankey-yoy-for-ynab.chekalsky.com/) always shows the fictional preview. After you connect, choose **Open dashboard** or bookmark [the dashboard](https://sankey-yoy-for-ynab.chekalsky.com/app) in the same tab. Opening `/app` without an active session takes you to the homepage, as does disconnecting.
+## Standalone version
+
+The rest of this guide describes the standalone app in this repository.
+
+Open `/example` without connecting to YNAB to explore 12 categories in three groups, five full years, and invented names and amounts. Filters, comparison controls and exports work as in the connected app. The demo does not read or change your tab's authorization, cache or preferences.
+
+The homepage always shows the fictional preview. After you connect, choose **Open dashboard** or bookmark `/app` in the same tab. Opening `/app` without an active session takes you to the homepage, as does disconnecting.
 
 ## What you can do
 
@@ -45,7 +51,7 @@ Set these options:
 | --- | --- |
 | Redirect URI | `http://localhost:5173/` |
 | Default plan selection | Enabled |
-| Privacy policy URL, if requested | `https://sankey-yoy-for-ynab.chekalsky.com/privacy` |
+| Privacy policy URL, if requested | Your own published privacy policy for the standalone app |
 
 Use the project’s website or repository URL for its homepage. Keep the callback URL at the site root with the trailing slash. After validating the callback, the app removes the OAuth fragment and opens `/app`.
 
@@ -114,7 +120,7 @@ Cloudflare serves the hosted app and receives ordinary website request metadata.
 
 Percentage mode hides calculated money amounts and redacts recognizable currency-labelled amounts in names. **Plan and category names remain visible**, and numbers without a currency label may remain. Review an export before sharing it.
 
-The full [privacy policy](https://sankey-yoy-for-ynab.chekalsky.com/privacy) covers retention and deletion.
+The [standalone privacy page](src/PrivacyPage.tsx) covers retention and deletion.
 
 ## How it works
 
@@ -179,6 +185,8 @@ npm run preview
 Open `/preview.html` at the address printed by Vite. `/reload-check.html` runs the full interactive regression. These diagnostic pages intercept API calls with fictional data; `/preview.html` labels the fictional data while regression pages report PASS or FAILED. Never deploy diagnostic pages; run `npm run build` again to remove them from `dist`. The public `/example` page stays in the build.
 
 ### Deployment
+
+The hosted deployment replaces the standalone redirect rules with `deploy/_redirects` after testing. Remove the redirect step in a fork to host the standalone app. Local builds keep `public/_redirects`.
 
 GitHub Actions runs the checks and deploys to Cloudflare Pages on pushes to `main`. Configure the repository secrets `YNAB_CLIENT_ID`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The client ID is public; keep the OAuth Client Secret out of this project.
 

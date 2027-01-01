@@ -67,17 +67,17 @@
     };
     let attempts = 0;
     const timer = setInterval(() => {
+      // The storage warning can render before the async config request finishes.
+      const connect = document.querySelector(".connect-actions button.primary");
       if (
+        connect?.textContent === "Connect to YNAB" &&
         document.body.textContent.includes(
           "Browser session storage is unavailable",
         )
       ) {
         clearInterval(timer);
-        const connect = [...document.querySelectorAll("button")].find(
-          (button) => button.textContent === "Connect to YNAB",
-        );
         const ok =
-          connect?.disabled &&
+          connect.disabled &&
           !calls.some((url) => url.includes("api.ynab.com"));
         document.body.insertAdjacentHTML(
           "afterbegin",
@@ -87,7 +87,7 @@
         clearInterval(timer);
         document.body.insertAdjacentHTML(
           "afterbegin",
-          "<p>FAILED blocked storage left a blank page</p>",
+          "<p>FAILED blocked storage recovery did not finish loading</p>",
         );
       }
     }, 100);

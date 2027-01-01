@@ -1,0 +1,16 @@
+# Keep the old OAuth callback fragment out of the new origin.
+/ https://tools-for-ynab.chekalsky.com/sankey-yoy# 301
+/app https://tools-for-ynab.chekalsky.com/app/sankey-yoy 301
+/app/ https://tools-for-ynab.chekalsky.com/app/sankey-yoy 301
+/app.html https://tools-for-ynab.chekalsky.com/app/sankey-yoy 301
+/example https://tools-for-ynab.chekalsky.com/demo/sankey-yoy 301
+/example/ https://tools-for-ynab.chekalsky.com/demo/sankey-yoy 301
+/example.html https://tools-for-ynab.chekalsky.com/demo/sankey-yoy 301
+/demo https://tools-for-ynab.chekalsky.com/demo/sankey-yoy 301
+/demo/ https://tools-for-ynab.chekalsky.com/demo/sankey-yoy 301
+/privacy https://tools-for-ynab.chekalsky.com/privacy 301
+/privacy/ https://tools-for-ynab.chekalsky.com/privacy 301
+/privacy.html https://tools-for-ynab.chekalsky.com/privacy 301
+/robots.txt https://tools-for-ynab.chekalsky.com/robots.txt 301
+/sitemap.xml https://tools-for-ynab.chekalsky.com/sitemap.xml 301
+/* https://tools-for-ynab.chekalsky.com/sankey-yoy 301
