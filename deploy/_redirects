@@ -1,5 +1,5 @@
-# Keep the old OAuth callback fragment out of the new origin.
-/ https://tools-for-ynab.chekalsky.com/sankey-yoy# 301
+# Pages strips an empty fragment. Replace any legacy OAuth fragment explicitly.
+/ https://tools-for-ynab.chekalsky.com/sankey-yoy#top 301
 /app https://tools-for-ynab.chekalsky.com/app/sankey-yoy 301
 /app/ https://tools-for-ynab.chekalsky.com/app/sankey-yoy 301
 /app.html https://tools-for-ynab.chekalsky.com/app/sankey-yoy 301
